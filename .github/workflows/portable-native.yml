@@ -34,6 +34,12 @@ jobs:
       - name: Check Linux adapters with offline fixtures
         if: runner.os == 'Linux'
         run: python3 tests/portable_smoke.py target/release/qingkuang
+      - name: Drive the Linux annotation editor on a virtual X display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool libxkbcommon-x11-0
+          python3 tests/portable_edit_x11.py target/release/qingkuang
       - name: Record validation scope
         run: |
-          echo 'Native builds and unit tests only; Linux also uses fixture-based adapters. Manual desktop capture, permissions, clipboard, OCR and live translation remain unverified.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Native builds and unit tests only; Linux also uses fixture-based adapters and drives the annotation editor on Xvfb. Manual desktop capture, permissions, clipboard, OCR and live translation remain unverified.' >> "$GITHUB_STEP_SUMMARY"
