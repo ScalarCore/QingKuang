@@ -118,4 +118,4 @@ MIT，见 [LICENSE](LICENSE)。本地 OCR 模型通过 ONNX Runtime（MIT，Micr
 
 ## macOS / Linux（预览）
 
-[构建及使用说明](docs/portable.md) · 可选区截图、复制、保存、调用本地 OCR 和联网翻译。使用系统工具和双语菜单，尚未移植完整 Windows 设置页、标注、贴图、取色或滚动截图。
+[构建及使用说明](docs/portable.md) · 可选区截图、复制、保存、调用本地 OCR 和联网翻译。Linux 可在框选后标注（`--edit`：矩形、椭圆、箭头、画笔、马赛克、文字）。使用系统工具和双语菜单，尚未移植完整 Windows 设置页、贴图、取色或滚动截图；macOS 暂不支持标注。

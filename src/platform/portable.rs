@@ -11,6 +11,7 @@ use std::{
 const HELP: &str = "轻框 QingKuang
   qingkuang                 框选并复制 / Copy selection as PNG
   qingkuang --save FILE.png 保存选区 / Save selection without overwrite
+  qingkuang --edit          框选后标注 / Annotate, then copy or save (Linux)
   qingkuang --ocr           本地文字识别 / Local OCR to stdout
   qingkuang --translate     发送识别文字至翻译服务 / Send OCR text online (Chinese)
   qingkuang --menu          操作菜单 / Action menu
@@ -149,6 +150,8 @@ mod desktop {
             "--column=操作 / Action",
             "--hide-column=1",
             "--print-column=1",
+            "edit",
+            "标注截图 / Annotate",
             "copy",
             "复制截图 / Copy PNG",
             "ocr",
@@ -157,6 +160,18 @@ mod desktop {
             "联网发送文字 / Translate online",
         ]))
         .map(|id| format!("--{id}"))
+    }
+    pub fn save_dialog() -> Result<PathBuf> {
+        let path = output(cmd("zenity").args([
+            "--file-selection",
+            "--save",
+            "--title=保存截图 / Save screenshot",
+            "--filename=QingKuang.png",
+        ]))?;
+        if path.is_empty() {
+            return Err("No file chosen".into());
+        }
+        Ok(PathBuf::from(path))
     }
     pub fn show(path: &Path) -> Result<()> {
         check(
@@ -242,6 +257,28 @@ fn translate(text: &str, dir: &Path) -> Result<String> {
         .0)
 }
 
+/// Opens the annotation editor on the capture, then copies or saves the result.
+#[cfg(target_os = "linux")]
+fn edit(path: &Path) -> Result<()> {
+    use crate::platform::linux::editor::{edit, Outcome};
+    let (png, copy) = match edit(&fs::read(path)?)? {
+        Outcome::Cancel => return Err("已取消 / cancelled".into()),
+        Outcome::Copy(png) => (png, true),
+        Outcome::Save(png) => (png, false),
+    };
+    fs::write(path, png)?;
+    if copy {
+        desktop::copy(path)
+    } else {
+        save(path, &desktop::save_dialog()?)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn edit(_: &Path) -> Result<()> {
+    Err("--edit: 目前仅支持 Linux / Linux only for now".into())
+}
+
 fn save(source: &Path, dest: &Path) -> Result<()> {
     let mut src = fs::File::open(source)?;
     let mut out = fs::OpenOptions::new()
@@ -281,7 +318,7 @@ pub fn run() -> Result<()> {
             println!("{HELP}");
             return Ok(());
         }
-        "--save" | "--copy" | "--ocr" | "--translate" => (),
+        "--save" | "--copy" | "--edit" | "--ocr" | "--translate" => (),
         _ => return Err(HELP.into()),
     }
     let scratch = Scratch::new()?;
@@ -293,6 +330,9 @@ pub fn run() -> Result<()> {
     }
     if action == "--copy" {
         return desktop::copy(&path);
+    }
+    if action == "--edit" {
+        return edit(&path);
     }
     let langs = env::var("QINGKUANG_OCR_LANG").unwrap_or_else(|_| "eng".into());
     let mut text = output(cmd("tesseract").arg(&path).args(["stdout", "-l", &langs]))?;

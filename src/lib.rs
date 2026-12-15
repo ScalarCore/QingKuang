@@ -26,6 +26,10 @@ mod ocr_text;
 mod ocr_window;
 #[cfg(windows)]
 mod pin_paint;
+#[cfg(target_os = "linux")]
+mod mark_paint;
+#[cfg(target_os = "linux")]
+mod marks;
 mod platform;
 pub mod provider;
 #[cfg(windows)]
