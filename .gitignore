@@ -1,0 +1,8 @@
+# 构建产物
+*.exe
+*.pdb
+/target/
+
+# 运行时文件：识别模型在设置里下载；QingKuang.ini 里有个人 API Key
+ocr/
+QingKuang.ini

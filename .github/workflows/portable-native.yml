@@ -1,0 +1,39 @@
+name: Portable native checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Native build and tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc -vV
+      - name: Native unit tests
+        run: cargo test --locked
+      - name: Build compact binary and launch help
+        run: |
+          sh tools/build-portable.sh
+          ./target/release/qingkuang --help
+          wc -c < target/release/qingkuang
+      - name: Check Linux adapters with offline fixtures
+        if: runner.os == 'Linux'
+        run: python3 tests/portable_smoke.py target/release/qingkuang
+      - name: Record validation scope
+        run: |
+          echo 'Native builds and unit tests only; Linux also uses fixture-based adapters. Manual desktop capture, permissions, clipboard, OCR and live translation remain unverified.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,361 @@
+use crate::{
+    ffi::Wide,
+    ocr_text, ocr_window as window,
+    ppocr::{self, Char},
+    windows_ocr,
+};
+use std::{
+    ffi::c_void,
+    ptr, slice,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+};
+use windows_sys::Win32::{
+    Foundation::{HINSTANCE, HWND, RECT},
+    Graphics::Gdi::GdiFlush,
+};
+
+pub(crate) struct Image {
+    pub pixels: Vec<u32>,
+    pub w: i32,
+    pub h: i32,
+}
+impl Image {
+    pub(crate) unsafe fn copy(pixels: *const u32, w: i32, h: i32) -> Option<Self> {
+        if pixels.is_null() || w <= 0 || h <= 0 {
+            return None;
+        }
+        let size = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if size > isize::MAX as usize {
+            return None;
+        }
+        let mut copy = Vec::new();
+        copy.try_reserve_exact(size / 4).ok()?;
+        GdiFlush();
+        copy.extend_from_slice(slice::from_raw_parts(pixels, size / 4));
+        Some(Self { pixels: copy, w, h })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Recognition {
+    pub words: Vec<Word>,
+    pub lines: Vec<ocr_text::Line>,
+    state: i32,
+    model: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Word {
+    pub text: Vec<u16>,
+    pub bounds: RECT,
+    pub line: i32,
+    pub space: bool,
+    pub gap: bool,
+}
+impl Default for Word {
+    fn default() -> Self {
+        Self {
+            text: Vec::new(),
+            bounds: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            line: 0,
+            space: false,
+            gap: false,
+        }
+    }
+}
+impl Recognition {
+    fn normalize(&mut self) {
+        let (lines, positions) = ocr_text::layout(&self.lines);
+        let mut source = std::mem::take(&mut self.words);
+        self.words = positions
+            .into_iter()
+            .map(|placement| {
+                let mut word = std::mem::take(&mut source[placement.index]);
+                word.line = placement.line;
+                if placement.force_space {
+                    word.space = true;
+                    word.gap = placement.gap;
+                }
+                word
+            })
+            .collect();
+        self.lines = lines;
+    }
+    fn model_record(&mut self, bounds: RECT, chars: &[Char]) {
+        let first = self.words.len();
+        let line = self.lines.len() as i32;
+        let (mut space, mut gap) = (false, false);
+        for unit in chars {
+            match unit.code {
+                32 => {
+                    space = true;
+                    continue;
+                }
+                9 => {
+                    gap = true;
+                    continue;
+                }
+                _ => {}
+            }
+            let code = if unit.code == 0xffe5 { 0xa5 } else { unit.code };
+            let start = self.words.len() == first;
+            let previous = self
+                .words
+                .last()
+                .and_then(|w| w.text.last())
+                .copied()
+                .unwrap_or(0);
+            if start
+                || space
+                || gap
+                || crate::translation_layout::cjk(code)
+                || crate::translation_layout::cjk(previous)
+            {
+                self.words.push(Word {
+                    text: Vec::new(),
+                    bounds: unit.bounds,
+                    line,
+                    space,
+                    gap: gap && !start,
+                });
+            }
+            let word = self.words.last_mut().expect("word allocated before use");
+            word.text.push(code);
+            word.bounds = ocr_text::union(word.bounds, unit.bounds);
+            (space, gap) = (false, false);
+        }
+        if self.words.len() != first {
+            self.lines.push(ocr_text::Line {
+                first: first as i32,
+                end: self.words.len() as i32,
+                bounds,
+            });
+        }
+    }
+    pub(crate) fn assemble(
+        &self,
+        exact: bool,
+    ) -> (Vec<u16>, Vec<ocr_text::Range>, Vec<i32>, Vec<u8>) {
+        let views: Vec<_> = self
+            .words
+            .iter()
+            .map(|word| ocr_text::Word {
+                bounds: word.bounds,
+                text: Wide::borrowed(&word.text),
+                gap: word.gap,
+                space: word.space,
+            })
+            .collect();
+        let (mut offsets, mut rights, mut breaks) = (
+            vec![ocr_text::Range::default(); self.words.len()],
+            vec![0; self.lines.len()],
+            vec![0; self.lines.len()],
+        );
+        let text = unsafe {
+            ocr_text::assemble(
+                &views,
+                &self.lines,
+                exact,
+                &mut offsets,
+                &mut rights,
+                &mut breaks,
+            )
+        };
+        (text, offsets, rights, breaks)
+    }
+}
+
+extern "C" fn model_output(
+    context: *mut c_void,
+    bounds: RECT,
+    chars: *const Char,
+    count: usize,
+    _score: f32,
+) -> bool {
+    if count > 0 {
+        unsafe {
+            (&mut *context.cast::<Recognition>())
+                .model_record(bounds, slice::from_raw_parts(chars, count));
+        }
+    }
+    true
+}
+extern "C" fn is_canceled(flag: *const c_void) -> bool {
+    unsafe { (*flag.cast::<AtomicBool>()).load(Ordering::Relaxed) }
+}
+extern "C" fn native_word(
+    context: *mut c_void,
+    start: bool,
+    bounds: RECT,
+    text: *const u16,
+    size: usize,
+) -> bool {
+    let out = unsafe { &mut *context.cast::<Recognition>() };
+    let index = out.words.len() as i32;
+    if start {
+        out.lines.push(ocr_text::Line {
+            first: index,
+            end: index,
+            bounds,
+        });
+    }
+    let line = out.lines.len() as i32 - 1;
+    let Some(row) = out.lines.last_mut() else {
+        return false;
+    };
+    row.bounds = ocr_text::union(row.bounds, bounds);
+    row.end = index + 1;
+    out.words.push(Word {
+        text: if size == 0 {
+            Vec::new()
+        } else {
+            unsafe { slice::from_raw_parts(text, size).to_vec() }
+        },
+        bounds,
+        line,
+        space: !start,
+        gap: false,
+    });
+    true
+}
+
+pub(crate) fn model(image: &Image, canceled: &AtomicBool) -> Result<Recognition, i32> {
+    let mut out = Recognition::default();
+    let code = unsafe {
+        ppocr::qk_ppocr_recognize(
+            image.pixels.as_ptr(),
+            image.w,
+            image.h,
+            is_canceled,
+            ptr::from_ref(canceled).cast(),
+            model_output,
+            ptr::from_mut(&mut out).cast(),
+        )
+    };
+    if code != 2 {
+        return Err(code);
+    }
+    out.model = true;
+    out.state = if out.words.is_empty() { 2 } else { 3 };
+    out.normalize();
+    Ok(out)
+}
+fn recognize(image: &Image, canceled: &AtomicBool) -> Recognition {
+    if let Ok(model) = model(image, canceled) {
+        return model;
+    }
+    let mut out = Recognition::default();
+    if !canceled.load(Ordering::Relaxed) {
+        out.state = unsafe {
+            windows_ocr::qk_windows_ocr(
+                image.pixels.as_ptr(),
+                image.w,
+                image.h,
+                is_canceled,
+                ptr::from_ref(canceled).cast(),
+                native_word,
+                ptr::from_mut(&mut out).cast(),
+            )
+        };
+        if out.state == 3 {
+            out.normalize();
+        }
+    }
+    out
+}
+
+struct Job {
+    canceled: AtomicBool,
+    done: Mutex<Option<Recognition>>,
+}
+extern "C" fn poll(job: *mut c_void, target: *mut c_void, receive: window::Receive) -> bool {
+    let job = unsafe { &*job.cast::<Job>() };
+    let Some(result) = job.done.lock().unwrap().take() else {
+        return false;
+    };
+    let (text, range, _, _) = result.assemble(false);
+    let (exact, exact_range, _, _) = result.assemble(true);
+    let words: Vec<_> = result
+        .words
+        .iter()
+        .zip(range)
+        .zip(exact_range)
+        .map(|((word, a), b)| window::Word {
+            box_: word.bounds,
+            line: word.line,
+            start: [a.start, b.start],
+            end: [a.end, b.end],
+        })
+        .collect();
+    let lines: Vec<_> = result
+        .lines
+        .iter()
+        .map(|line| window::Line {
+            first: line.first,
+            end: line.end,
+            box_: line.bounds,
+        })
+        .collect();
+    let payload = window::Payload {
+        state: result.state,
+        model: result.model,
+        words: words.as_ptr(),
+        word_count: words.len(),
+        lines: lines.as_ptr(),
+        line_count: lines.len(),
+        text: [Wide::borrowed(&text), Wide::borrowed(&exact)],
+    };
+    receive(target, &payload);
+    true
+}
+extern "C" fn cancel(job: *mut c_void) {
+    let job = unsafe { Arc::from_raw(job.cast::<Job>()) };
+    job.canceled.store(true, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn qk_begin_ocr(
+    instance: HINSTANCE,
+    owner: HWND,
+    pixels: *const u32,
+    w: i32,
+    h: i32,
+    selection: RECT,
+) -> bool {
+    let Some(image) = Image::copy(pixels, w, h) else {
+        return false;
+    };
+    let job = Arc::new(Job {
+        canceled: AtomicBool::new(false),
+        done: Mutex::new(None),
+    });
+    let worker = Arc::clone(&job);
+    if thread::Builder::new()
+        .name("Screenshot OCR".into())
+        .spawn(move || {
+            let result = recognize(&image, &worker.canceled);
+            *worker.done.lock().unwrap() = Some(result);
+        })
+        .is_err()
+    {
+        return false;
+    }
+    let input = window::Input {
+        pixels,
+        w,
+        h,
+        selection,
+        job: Arc::into_raw(job) as *mut c_void,
+        hooks: window::Hooks { poll, cancel },
+    };
+    window::qk_open_ocr_window(instance, owner, &input)
+}
