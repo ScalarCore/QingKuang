@@ -6,6 +6,10 @@ Press **Ctrl+Shift+A** and select a region. Press **Enter** to copy it, **T** to
 
 ![Translation demo: an English page turns into Chinese in place, keeping its layout](docs/demo.webp)
 
+The main features in 43 seconds (with sound, captions in Chinese):
+
+https://github.com/user-attachments/assets/1bfabaaa-bc55-47af-afb9-03ac06f7c20b
+
 QingKuang is a Windows x64 screen capture utility written in Rust by [ScalarCore](https://github.com/ScalarCore). The program is about 1.1 MB and uses native Windows settings controls and system fonts. Optional OCR models are separate.
 
 ## Getting started
