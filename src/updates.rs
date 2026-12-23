@@ -12,6 +12,7 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::HWND,
+        System::Threading::GetCurrentThreadId,
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
     },
 };
@@ -80,6 +81,21 @@ pub(crate) fn start(hwnd: HWND, automatic: bool) {
         BUSY.store(false, Ordering::Release);
     }
 }
+/// Opens a page of the project in the browser.
+pub(crate) unsafe fn browse(hwnd: HWND, page: &str) {
+    let url: Vec<_> = format!("https://github.com/ScalarCore/QingKuang{page}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    ShellExecuteW(
+        hwnd,
+        w!("open"),
+        url.as_ptr(),
+        ptr::null(),
+        ptr::null(),
+        SW_SHOWNORMAL,
+    );
+}
 pub(crate) unsafe fn report(hwnd: HWND, status: usize) {
     let msg = match status {
         1 => tr("已是最新稳定版。", "You have the latest stable release."),
@@ -100,21 +116,17 @@ pub(crate) unsafe fn report(hwnd: HWND, status: usize) {
         .encode_utf16()
         .chain([0])
         .collect();
+    // In front of the settings window if the check was started there.
+    let front = GetLastActivePopup(GetForegroundWindow());
+    let own = GetWindowThreadProcessId(front, ptr::null_mut()) == GetCurrentThreadId();
     if MessageBoxW(
-        hwnd,
+        if own { front } else { hwnd },
         label.as_ptr(),
         w!("QingKuang"),
         MB_ICONINFORMATION | if status == 2 { MB_YESNO } else { MB_OK },
     ) == IDYES
     {
-        ShellExecuteW(
-            hwnd,
-            w!("open"),
-            w!("https://github.com/ScalarCore/QingKuang/releases/latest"),
-            ptr::null(),
-            ptr::null(),
-            SW_SHOWNORMAL,
-        );
+        browse(hwnd, "/releases/latest");
     }
 }
 #[cfg(test)]

@@ -8,7 +8,8 @@ use windows_sys::Win32::Foundation::RECT;
 pub(crate) struct Word {
     pub bounds: RECT,
     pub text: Wide,
-    pub gap: bool,
+    /// Columns to skip before this word.
+    pub tabs: u8,
     pub space: bool,
 }
 #[repr(C)]
@@ -17,13 +18,10 @@ pub(crate) struct Line {
     pub first: i32,
     pub end: i32,
     pub bounds: RECT,
-}
-#[repr(C)]
-pub(crate) struct Placement {
-    pub index: usize,
-    pub line: i32,
-    pub force_space: bool,
-    pub gap: bool,
+    /// Numbered from one; zero outside tables.
+    pub table: u16,
+    /// An icon or a check box stands before the text.
+    pub marked: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -45,59 +43,6 @@ pub(crate) fn union(a: RECT, b: RECT) -> RECT {
         right: a.right.max(b.right),
         bottom: a.bottom.max(b.bottom),
     }
-}
-
-pub(crate) fn layout(lines: &[Line]) -> (Vec<Line>, Vec<Placement>) {
-    let mut order: Vec<_> = (0..lines.len()).collect();
-    order.sort_by_key(|&i| lines[i].bounds.top);
-    struct Band {
-        bounds: RECT,
-        parts: Vec<usize>,
-    }
-    let mut bands: Vec<Band> = Vec::new();
-    for index in order {
-        let b = lines[index].bounds;
-        let band = bands.iter_mut().find(|band| {
-            let r = band.bounds;
-            let overlap = r.bottom.min(b.bottom) - r.top.max(b.top);
-            overlap * 2 >= height(r).min(height(b))
-        });
-        if let Some(band) = band {
-            band.bounds = union(band.bounds, b);
-            band.parts.push(index);
-        } else {
-            bands.push(Band {
-                bounds: b,
-                parts: vec![index],
-            });
-        }
-    }
-    bands.sort_by_key(|band| band.bounds.top);
-    let mut rows = Vec::with_capacity(bands.len());
-    let mut words = Vec::new();
-    for (row_index, mut band) in bands.into_iter().enumerate() {
-        band.parts.sort_by_key(|&index| lines[index].bounds.left);
-        let first = words.len() as i32;
-        let mut bounds = lines[band.parts[0]].bounds;
-        for (column, index) in band.parts.into_iter().enumerate() {
-            let part = lines[index];
-            let gap =
-                part.bounds.left - bounds.right > height(part.bounds).min(height(bounds)) * 3 / 2;
-            bounds = union(bounds, part.bounds);
-            words.extend((part.first..part.end).map(|index| Placement {
-                index: index as usize,
-                line: row_index as i32,
-                force_space: column != 0 && index == part.first,
-                gap,
-            }));
-        }
-        rows.push(Line {
-            first,
-            end: words.len() as i32,
-            bounds,
-        });
-    }
-    (rows, words)
 }
 
 fn closely_spaced(a: RECT, b: RECT) -> Option<i32> {
@@ -126,6 +71,17 @@ fn column_rights(lines: &[Line], output: &mut [i32]) {
     }
 }
 
+/// A bullet or a list number without any text after it.
+pub(crate) fn is_marker(text: &[u16]) -> bool {
+    match text {
+        [mark] => has("•●○■□◆◇▪▫►▶·-*–—", *mark),
+        [.., _] => {
+            text.len() <= 4 && has(".、)）．", text[text.len() - 1]) && looks_like_list(&[text])
+        }
+        [] => false,
+    }
+}
+
 fn looks_like_list(text: &[&[u16]]) -> bool {
     let mut head = Vec::new();
     for word in text.iter().take_while(|word| !word.is_empty()) {
@@ -137,7 +93,7 @@ fn looks_like_list(text: &[&[u16]]) -> bool {
     let Some(&first) = head.first() else {
         return false;
     };
-    if has("•●○■□◆◇▪▫►▶-*–—>", first) {
+    if has("•●○■□◆◇▪▫►▶·-*–—>", first) {
         return true;
     }
     let digit = |c| matches!(c, 48..=57) || has("一二三四五六七八九十", c);
@@ -146,12 +102,22 @@ fn looks_like_list(text: &[&[u16]]) -> bool {
         || (count != 0 && head.get(count).is_some_and(|&c| has(".、)）．:：", c)))
 }
 
-fn continues(words: &[Word], text: &[&[u16]], prev: Line, next: Line, right: i32) -> bool {
+/// Does `next` go on with the sentence of `prev`? `above` is the space before `prev` inside the
+/// same paragraph.
+fn continues(
+    words: &[Word],
+    text: &[&[u16]],
+    prev: Line,
+    next: Line,
+    right: i32,
+    above: Option<i32>,
+) -> bool {
     for row in [prev, next] {
         if row.end <= row.first
+            || row.table != 0
             || words[(row.first + 1) as usize..row.end as usize]
                 .iter()
-                .any(|word| word.gap)
+                .any(|word| word.tabs != 0)
         {
             return false;
         }
@@ -160,16 +126,35 @@ fn continues(words: &[Word], text: &[&[u16]], prev: Line, next: Line, right: i32
     let Some(h) = closely_spaced(a, b) else {
         return false;
     };
+    let first = next.first as usize;
+    let words_after = &text[first..next.end as usize];
+    if next.marked
+        || looks_like_list(words_after)
+        || above.is_some_and(|above| (b.top - a.bottom) - above > h * 2 / 5)
+    {
+        return false;
+    }
+    let end = text[prev.end as usize - 1].last().copied().unwrap_or(0);
+    let start = words_after[0].first().copied().unwrap_or(0);
+    let finished = has(".!?:;。！？：；", end);
+    let shared = a.right.min(b.right) - a.left.max(b.left);
+    // A lower-case letter goes on with the line above, wherever that line stops.
+    if (97..=122).contains(&start)
+        && !finished
+        && width(a) >= h * 5
+        && shared * 2 >= width(a).min(width(b))
+    {
+        return true;
+    }
     if b.left < a.left - h * 3 / 2 || b.left > a.left + h * 3 {
         return false;
     }
-    let first = next.first as usize;
-    let lead = if cjk(text[first].first().copied().unwrap_or(0)) {
+    let lead = if cjk(start) {
         h
     } else {
         width(words[first].bounds).min(h * 6)
     };
-    a.right + lead + h / 3 >= right && !looks_like_list(&text[first..next.end as usize])
+    a.right + lead + h / 3 >= right
 }
 
 pub(crate) unsafe fn assemble(
@@ -183,10 +168,13 @@ pub(crate) unsafe fn assemble(
     let text: Vec<_> = words.iter().map(|word| word.text.read()).collect();
     column_rights(lines, right);
     let mut out = Vec::new();
+    let mut above = None;
     for (i, &row) in lines.iter().enumerate() {
         let mut line_start = i == 0;
         if i != 0 {
-            line_start = exact || !continues(words, &text, lines[i - 1], row, right[i - 1]);
+            let last = lines[i - 1];
+            line_start = exact || !continues(words, &text, last, row, right[i - 1], above);
+            above = (!line_start).then_some(row.bounds.top - last.bounds.bottom);
             if line_start {
                 out.extend([13, 10]);
             } else if need_space(
@@ -198,8 +186,8 @@ pub(crate) unsafe fn assemble(
         }
         breaks[i] = u8::from(line_start);
         for j in row.first as usize..row.end as usize {
-            if j > row.first as usize && words[j].gap {
-                out.push(9);
+            if words[j].tabs != 0 {
+                out.extend(std::iter::repeat_n(9, words[j].tabs.into()));
             } else if j > row.first as usize
                 && words[j].space
                 && need_space(
@@ -221,56 +209,21 @@ pub(crate) unsafe fn assemble(
 mod tests {
     use super::*;
 
-    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-        RECT {
-            left,
-            top,
-            right,
-            bottom,
-        }
-    }
-
-    #[test]
-    fn band_order_and_column_gaps_hold_for_shuffled_translated_rows() {
-        for shift in [-4000, 0, 4500] {
-            for far in [25, 55, 500] {
-                let a = Line {
-                    first: 0,
-                    end: 1,
-                    bounds: rect(shift + far, 8, shift + far + 20, 24),
-                };
-                let b = Line {
-                    first: 1,
-                    end: 2,
-                    bounds: rect(shift, 9, shift + 20, 25),
-                };
-                let c = Line {
-                    first: 2,
-                    end: 3,
-                    bounds: rect(shift, 55, shift + 50, 71),
-                };
-                for order in [[a, c, b], [b, a, c], [c, b, a]] {
-                    let (rows, positions) = layout(&order);
-                    assert_eq!(
-                        (rows[0].first, rows[0].end, rows[1].first, rows[1].end),
-                        (0, 2, 2, 3)
-                    );
-                    assert_eq!(
-                        positions.iter().map(|p| p.index).collect::<Vec<_>>(),
-                        [1, 0, 2]
-                    );
-                    assert!(positions[1].force_space);
-                    assert_eq!(positions[1].gap, far - 20 > 24);
-                }
-            }
-        }
-    }
-
     #[test]
     fn list_prefix_can_end_after_the_first_four_units() {
-        for heading in ["123456. Entry", "第二", "十一、", "• Item", "(4)"] {
+        for heading in ["123456. Entry", "第二", "十一、", "• Item", "·Item", "(4)"] {
             let word: Vec<_> = heading.encode_utf16().collect();
             assert_eq!(looks_like_list(&[&word]), heading != "第二");
+        }
+        for (text, marker) in [
+            ("•", true),
+            ("·", true),
+            ("12.", true),
+            ("3", false),
+            ("A.", false),
+        ] {
+            let word: Vec<_> = text.encode_utf16().collect();
+            assert_eq!(is_marker(&word), marker, "{text}");
         }
     }
 }

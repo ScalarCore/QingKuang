@@ -1,4 +1,4 @@
-use super::{dimensions, outline, record, save, tr, Outcome};
+use super::{dimensions, outline, record, save, tr, AudioSwitch, Outcome};
 use crate::{
     platform::windows::shortcuts::{self, Action},
     scroll_window::scale,
@@ -8,7 +8,10 @@ use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
     ptr,
-    sync::mpsc::{channel, Sender},
+    sync::{
+        mpsc::{channel, Sender},
+        Arc,
+    },
     thread::{self, JoinHandle},
     time::Instant,
 };
@@ -31,7 +34,8 @@ struct Session {
     canvas: HWND,
     outline: HWND,
     key: String,
-    mic: bool,
+    audio: Arc<AudioSwitch>,
+    audio_displayed: Option<(bool, bool)>,
     since: Instant,
     displayed: Option<(u64, bool)>,
     tx: Option<Sender<()>>,
@@ -39,7 +43,9 @@ struct Session {
 }
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const {RefCell::new(None)};
-    static MIC:Cell<bool>=const{Cell::new(false)};
+    static AUDIO:Cell<bool>=const{Cell::new(true)};
+    static MIC_NEXT:Cell<bool>=const{Cell::new(false)};
+    static PRESSED:Cell<u8>=const{Cell::new(0)};
     static SAVING: Cell<bool> = const {Cell::new(false)};
 }
 fn wide(text: &str) -> Vec<u16> {
@@ -55,12 +61,35 @@ fn error(owner: HWND, message: &str) {
         );
     }
 }
-pub(crate) fn mic_enabled() -> bool {
-    MIC.get()
+pub(crate) fn mic_next() -> bool {
+    MIC_NEXT.get()
 }
-pub(crate) fn toggle_mic() {
-    if !active() {
-        MIC.set(!MIC.get());
+pub(crate) fn toggle_mic_next() {
+    if !active() && !saving() {
+        MIC_NEXT.set(!MIC_NEXT.get());
+        if MIC_NEXT.get() {
+            AUDIO.set(true);
+        }
+    }
+}
+pub(crate) fn audio_enabled() -> bool {
+    SESSION.with_borrow(|s| s.as_ref().map_or(AUDIO.get(), |s| s.audio.state().0))
+}
+pub(crate) fn toggle_audio() {
+    let recording = SESSION.with_borrow(|s| {
+        if let Some(s) = s.as_ref() {
+            if s.tx.is_some() {
+                s.audio.toggle();
+            }
+            true
+        } else {
+            false
+        }
+    });
+    if recording {
+        refresh();
+    } else {
+        AUDIO.set(!AUDIO.get());
     }
 }
 pub(crate) fn active() -> bool {
@@ -109,6 +138,18 @@ pub(crate) fn tools_rect(d: u32) -> RECT {
 fn stop_cell(d: u32) -> RECT {
     crate::toolbar::qk_main_cell(tools_rect(d), d, 9, 1 << 6, 8)
 }
+pub(super) fn audio_cell(d: u32) -> RECT {
+    let tools = tools_rect(d);
+    RECT {
+        left: tools.right,
+        right: tools.right + scale(crate::toolbar::RECORD_AUDIO_CELL_WIDTH, d),
+        top: 0,
+        bottom: tools.bottom,
+    }
+}
+pub(crate) fn bar_width(d: u32) -> i32 {
+    audio_cell(d).right
+}
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     let canvas = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND;
     let d = GetDpiForWindow(hwnd);
@@ -116,7 +157,15 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_RBUTTONUP if !canvas.is_null() => {
             let mut p = crate::platform::windows::window::lp_point(lp);
             if msg == WM_LBUTTONDOWN {
-                if PtInRect(&stop_cell(d), p) != 0 {
+                let action = if PtInRect(&stop_cell(d), p) != 0 {
+                    1
+                } else if PtInRect(&audio_cell(d), p) != 0 {
+                    2
+                } else {
+                    0
+                };
+                if action != 0 {
+                    PRESSED.set(action);
                     SetCapture(hwnd);
                     return 0;
                 }
@@ -137,12 +186,18 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             // The selection toolbar can disappear under the initial mouse-down.
             // Never treat its orphaned button-up as a click on Stop.
             if GetCapture() == hwnd {
+                let action = PRESSED.replace(0);
                 ReleaseCapture();
                 let p = crate::platform::windows::window::lp_point(lp);
-                if PtInRect(&stop_cell(d), p) != 0 {
+                if action == 1 && PtInRect(&stop_cell(d), p) != 0 {
                     PostMessageW(GetWindow(hwnd, GW_OWNER), WM_COMMAND, STOP, 0);
+                } else if action == 2 && PtInRect(&audio_cell(d), p) != 0 {
+                    toggle_audio();
                 }
             }
+        }
+        WM_CAPTURECHANGED => {
+            PRESSED.set(0);
         }
         WM_CLOSE => {
             PostMessageW(GetWindow(hwnd, GW_OWNER), WM_COMMAND, STOP, 0);
@@ -204,14 +259,7 @@ unsafe fn render_bar(hwnd: HWND, canvas: HWND, image: &mut crate::scroll_window:
     );
     let old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(
-        dc,
-        if SESSION.with_borrow(|s| s.as_ref().is_some_and(|s| s.mic)) {
-            0x002626dc
-        } else {
-            0x00312921
-        },
-    );
+    SetTextColor(dc, 0x00312921);
     let mut title = [0u16; 128];
     let n = GetWindowTextW(hwnd, title.as_mut_ptr(), 128);
     r.left = px(3);
@@ -225,9 +273,70 @@ unsafe fn render_bar(hwnd: HWND, canvas: HWND, image: &mut crate::scroll_window:
     );
     SelectObject(dc, old);
     DeleteObject(font);
-
+    GdiFlush();
+    let (on, failed) =
+        SESSION.with_borrow(|s| s.as_ref().map_or((AUDIO.get(), false), |s| s.audio.state()));
+    draw_audio_icon(dc, GetDpiForWindow(hwnd), on, failed);
     true
 }
+fn draw_audio_icon(dc: HDC, dpi: u32, on: bool, failed: bool) -> Option<()> {
+    use crate::gdi;
+    use windows_sys::Win32::Graphics::GdiPlus::*;
+    let cell = audio_cell(dpi);
+    let x = (cell.left + cell.right) as f32 * 0.5;
+    let y = (cell.top + cell.bottom) as f32 * 0.5;
+    let unit = (dpi.max(96) as f32) / 96.;
+    let color = if failed {
+        0xffdc_2626
+    } else if on {
+        0xff12_161c
+    } else {
+        0xff67_7280
+    };
+    let graphics = gdi::canvas(dc)?;
+    let pen = gdi::pen(color, 1.65 * unit)?;
+    let line = |p, ax: f32, ay: f32, bx: f32, by: f32| unsafe {
+        GdipDrawLine(
+            graphics.ptr(),
+            p,
+            x + ax * unit,
+            y + ay * unit,
+            x + bx * unit,
+            y + by * unit,
+        )
+    };
+    let capsule = gdi::rounded(
+        gdi::rect(x - 3.45 * unit, y - 9. * unit, 6.9 * unit, 12. * unit),
+        3.4 * unit,
+    )?;
+    unsafe {
+        GdipSetSmoothingMode(graphics.ptr(), SmoothingModeAntiAlias);
+        GdipSetPenLineJoin(pen.ptr(), LineJoinRound);
+        GdipSetPenStartCap(pen.ptr(), LineCapRound);
+        GdipSetPenEndCap(pen.ptr(), LineCapRound);
+        GdipDrawPath(graphics.ptr(), pen.ptr(), capsule.ptr());
+        GdipDrawArc(
+            graphics.ptr(),
+            pen.ptr(),
+            x - 6.25 * unit,
+            y - 6. * unit,
+            12.5 * unit,
+            12.5 * unit,
+            0.,
+            180.,
+        );
+    }
+    line(pen.ptr(), 0., 6.5, 0., 9.);
+    line(pen.ptr(), -3.2, 9., 3.2, 9.);
+    if !on || failed {
+        // White separation makes the slash legible over the mic outline.
+        let gap = gdi::pen(0xffff_ffff, 3.6 * unit)?;
+        line(gap.ptr(), -8., 7.8, 8., -8.2);
+        line(pen.ptr(), -8., 7.8, 8., -8.2);
+    }
+    Some(())
+}
+
 unsafe fn bar(instance: HINSTANCE, owner: HWND, r: RECT) -> HWND {
     let mut class: WNDCLASSW = zeroed();
     class.lpfnWndProc = Some(bar_proc);
@@ -261,7 +370,7 @@ unsafe fn bar(instance: HINSTANCE, owner: HWND, r: RECT) -> HWND {
         return hwnd;
     }
     let px = |n| scale(n, GetDpiForWindow(hwnd));
-    let (w, h, g) = (tools_rect(GetDpiForWindow(hwnd)).right, px(40), px(8));
+    let (w, h, g) = (audio_cell(GetDpiForWindow(hwnd)).right, px(40), px(8));
     let mut x = (r.right.min(bounds.right) - w - g).max(bounds.left);
     let y = if r.bottom + g + h <= bounds.bottom {
         r.bottom + g
@@ -315,7 +424,8 @@ pub(crate) fn start(instance: HINSTANCE, owner: HWND, r: RECT, canvas: HWND) -> 
             );
             return None;
         }
-        let mic = MIC.replace(false);
+        let audio = Arc::new(AudioSwitch::new(AUDIO.get(), MIC_NEXT.get()));
+        let capture_audio = Arc::clone(&audio);
         let (tx, rx) = channel();
         let worker = thread::Builder::new().name("record".into()).spawn(move || {
             // GDI on the worker must use the overlay's physical pixel space.
@@ -324,7 +434,7 @@ pub(crate) fn start(instance: HINSTANCE, owner: HWND, r: RECT, canvas: HWND) -> 
                 return Err(tr("无法匹配屏幕缩放。", "Cannot match display scaling.").into());
             }
             let path = save::output()?;
-            let result = record(path.clone(), r, rx, mic);
+            let result = record(path.clone(), r, rx, &capture_audio);
             if result.is_err() && path.metadata().is_ok_and(|m| m.len() == 0) {
                 let _ = std::fs::remove_file(path);
             }
@@ -337,6 +447,8 @@ pub(crate) fn start(instance: HINSTANCE, owner: HWND, r: RECT, canvas: HWND) -> 
             error(owner, tr("无法启动录制。", "Cannot start recorder."));
             return None;
         };
+        AUDIO.set(true);
+        MIC_NEXT.set(false);
         let mut key = shortcuts::label(Action::Command(19));
         if !hotkey(&key)
             .is_some_and(|k| RegisterHotKey(owner, STOP as i32, k.mods | MOD_NOREPEAT, k.vk) != 0)
@@ -348,7 +460,8 @@ pub(crate) fn start(instance: HINSTANCE, owner: HWND, r: RECT, canvas: HWND) -> 
             canvas,
             outline: frame,
             key,
-            mic,
+            audio,
+            audio_displayed: None,
             since: Instant::now(),
             displayed: None,
             tx: Some(tx),
@@ -365,6 +478,20 @@ fn refresh() {
     refresh_at(Instant::now());
 }
 fn refresh_at(now: Instant) {
+    let audio = SESSION.with_borrow_mut(|state| {
+        let s = state.as_mut()?;
+        let current = s.audio.state();
+        if s.audio_displayed == Some(current) {
+            return None;
+        }
+        s.audio_displayed = Some(current);
+        Some(s.bar)
+    });
+    if let Some(bar) = audio {
+        unsafe {
+            InvalidateRect(bar, &audio_cell(GetDpiForWindow(bar)), 0);
+        }
+    }
     let text = SESSION.with_borrow_mut(|s| {
         s.as_mut().and_then(|s| {
             let secs = now.saturating_duration_since(s.since).as_secs();
@@ -415,6 +542,38 @@ pub(crate) unsafe fn check_toolbar(bar: HWND, canvas: HWND) {
         }
         image.pixels().to_vec()
     };
+    // Exercise real Win32 handlers without moving the user's pointer.
+    let audio = audio_cell(d);
+    assert!(audio.left >= stop_cell(d).right && audio.right <= bar_width(d));
+    let click = |x: i32, y: i32| {
+        let xy = (x as u16 as usize | ((y as u16 as usize) << 16)) as isize;
+        SendMessageW(bar, WM_LBUTTONDOWN, 0, xy);
+        SendMessageW(bar, WM_LBUTTONUP, 0, xy);
+    };
+    assert!(audio_enabled(), "Recording should start with audio on");
+    let icon_area = |pixels: &[u32], w: i32| -> Vec<u32> {
+        pixels
+            .chunks_exact(w as usize)
+            .take(audio.bottom as usize)
+            .flat_map(|row| {
+                row[audio.left as usize..audio.right as usize]
+                    .iter()
+                    .copied()
+            })
+            .map(|p| p & 0xffffff)
+            .collect()
+    };
+    let on = render(&mut image);
+    let on = icon_area(&on, image.w);
+    assert!(on.iter().any(|&p| p != 0xffffff));
+    click((audio.left + audio.right) / 2, px(17));
+    assert!(!audio_enabled());
+    let off = render(&mut image);
+    assert_ne!(on, icon_area(&off, image.w));
+    click((audio.left + audio.right) / 2, px(17));
+    assert!(audio_enabled());
+    let restored = render(&mut image);
+    assert_eq!(on, icon_area(&restored, image.w));
     let start = SESSION.with_borrow(|s| s.as_ref().unwrap().since);
     refresh_at(start);
     UpdateWindow(bar);

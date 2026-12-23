@@ -1,0 +1,4 @@
+// Icon and manifest share one object: GNU ld keeps only one resource section.
+// zig rc /:output-format coff /:target x64 /fo app.o -- app.rc
+1 ICON "qingkuang.ico"
+1 24 "app.manifest"

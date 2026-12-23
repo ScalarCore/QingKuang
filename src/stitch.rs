@@ -70,7 +70,6 @@ impl Stitch {
         Some(&self.blocks[y / BLOCK_ROWS][start..start + self.width])
     }
 
-    #[cfg(windows)]
     pub(crate) fn strips(&self) -> impl Iterator<Item = (&[u32], usize)> {
         self.blocks
             .iter()

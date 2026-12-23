@@ -4,7 +4,9 @@
 
 Press **Ctrl+Shift+A** and select a region. Press **Enter** to copy it, **T** to pin it above your work, or **V** to record a video. You can annotate while recording.
 
-QingKuang is a Windows x64 screen capture utility written in Rust by [ScalarCore](https://github.com/ScalarCore). The standalone executable is about 4 MB. Optional OCR models are separate.
+![Translation demo: an English page turns into Chinese in place, keeping its layout](docs/demo.webp)
+
+QingKuang is a Windows x64 screen capture utility written in Rust by [ScalarCore](https://github.com/ScalarCore). The program is about 1.1 MB and uses native Windows settings controls and system fonts. Optional OCR models are separate.
 
 ## Getting started
 
@@ -15,11 +17,11 @@ Run `QingKuang.exe` in a writable folder. The app lives in the notification area
 | Capture | Ctrl+Shift+A or click the tray icon. If the shortcut is taken, try F1 or Ctrl+Alt+A. |
 | Select | Drag a rectangle or hover over a window and use Tab to cycle through controls. |
 | Pick a color | Hover before selection or inside a finished selection to inspect the original pixel. Ctrl+C copies the hex code before selection and the image after selection. |
-| Annotate | 1 rectangle, 2 ellipse, 3 arrow, 4 pen, 5 mosaic, 6 text. Ctrl+Z undoes the latest annotation. |
+| Annotate | 1 rectangle, 2 ellipse, 3 arrow, 4 pen, 5 solid cover, 6 text. Ctrl+Z undoes the latest annotation. |
 | Save a screenshot | Ctrl+S for PNG or JPEG. |
 | Pin | T or the middle mouse button. F3 pins an image from the clipboard. Double-click a pin to close it. |
 | Scroll capture | Press L and scroll down in the original window. |
-| Extract text | O opens the OCR view. Select text on either side to locate it on the other. |
+| Extract text | O opens the OCR view. Select text on either side to locate it on the other. Ctrl+C copies the selection, or all text when nothing is selected, then closes the result window on success. Ctrl+A selects all. The Copy all button keeps the window open. |
 | Translate | F creates a translated pin. Tab switches between the original and translation. Ctrl+Shift+C copies translated text. |
 
 **Accidentally started translation?** Press Esc on the translation pin or right-click it and choose **Back to editor**. This restores the selection and annotations, even while translation is pending. Closing the pin or starting a fresh capture releases that editing session.
@@ -27,10 +29,10 @@ Run `QingKuang.exe` in a writable folder. The app lives in the notification area
 ## Region recording
 
 1. Select a region and press V. The dashed blue outline marks a fixed area of the desktop. Existing annotations remain visible.
-2. Choose a drawing tool to annotate. Click it again or right-click inside the region to resume interacting with the underlying app. Mosaic uses the initial image as a fixed cover.
-3. Click the red square on the right or press Ctrl+Shift+F9. Choose an MP4 destination. Cancel discards the temporary recording.
+2. Choose a drawing tool to annotate. Click it again or right-click inside the region to resume interacting with the underlying app. Solid cover does not read the underlying image. A still-image cover does not protect a separate live recording.
+3. Click the red square on the right or press Ctrl+Shift+F9. Choose MP4 video or animated GIF in the Save as type menu. GIF has no audio. Cancel discards the temporary recording.
 
-Recording is silent by default. Select **Use microphone for next recording** in the tray menu to add narration once. The timer turns red. Audio comes from the default input device, with no system playback capture. The encoder targets 30 fps and uses Media Foundation for H.264 and optional mono AAC. The longer edge is capped at 1920 pixels and the shorter edge at 1080. Windows N may require the Media Feature Pack.
+System playback audio is on by default. Turn audio off for the next recording from the tray, or toggle it during recording from the recording toolbar. The microphone is off unless explicitly selected as the source for the next recording. The encoder targets 30 fps and uses Media Foundation for H.264 and mono AAC. The longer edge is capped at 1920 pixels and the shorter edge at 1080. Windows N may require the Media Feature Pack.
 
 ## Privacy and updates
 
@@ -48,4 +50,4 @@ rustup override set stable-x86_64-pc-windows-gnu
 .\build.ps1
 ```
 
-The script writes `QingKuang.exe` to the project folder. Pass `-OutputPath` to build a separate candidate. See [third-party notices](docs/third-party/NOTICES.txt) and the [macOS and Linux preview](docs/portable.md).
+The script writes `QingKuang.exe` to the project folder. Pass `-OutputPath` to build a separate candidate. See the [third-party notices](docs/third-party/NOTICES.txt).

@@ -1,803 +1,1304 @@
-use super::settings_window::WindowsSettings;
+//! Modeless settings form. Windows handles text, IME, keyboard navigation and DPI.
+use super::{settings_window::WindowsSettings, shortcuts};
 use crate::{
-    export,
+    provider::Provider,
     settings::{hotkey_label, Hotkey},
-    settings_ui::{Action, Outcome, SettingsUi},
+    settings_ui::{Language, OcrStatus, Outcome, SettingsUi},
+    translation::{self, Status},
 };
-use egui::{
-    pos2, vec2, Context, CursorIcon, Event, ImeEvent, Key, Modifiers, PointerButton, RawInput,
-};
-use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
-    ptr,
-    rc::Rc,
-    sync::{Arc, OnceLock},
-    time::Instant,
+    ptr::{null, null_mut},
 };
 use windows_sys::{
     core::w,
     Win32::{
-        Foundation::{
-            GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM,
-        },
+        Foundation::*,
         Graphics::Gdi::*,
-        System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT},
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*},
-            WindowsAndMessaging::*,
-        },
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
 
-const CLASS: *const u16 = w!("QingKuang.Settings.Egui");
-fn title(language: crate::settings_ui::Language) -> *const u16 {
-    if language == crate::settings_ui::Language::En {
-        w!("QingKuang · Settings")
-    } else {
-        w!("轻框 · 设置")
-    }
+const CLASS: *const u16 = w!("QingKuang.Settings.Native");
+const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+const WIDTH: i32 = 520;
+const HEIGHT: i32 = 598;
+const OK: i32 = 1;
+const CANCEL: i32 = 2;
+const LANG: i32 = 10;
+const CAPTURE: i32 = 11;
+const PIN: i32 = 12;
+const RESET: i32 = 15;
+const START: i32 = 16;
+const DOWNLOAD: i32 = 17;
+const PROVIDER: i32 = 18;
+const URL: i32 = 19;
+const KEY: i32 = 20;
+const MODEL: i32 = 21;
+const STATUS: i32 = 22;
+const ERROR: i32 = 23;
+const SHOW: i32 = 24;
+const TEST: i32 = 25;
+const TEST_RESULT: i32 = 26;
+const UNINSTALL: i32 = 27;
+const HOME: i32 = 28;
+const FEEDBACK: i32 = 29;
+const UPDATE: i32 = 66;
+const TABS: i32 = 60;
+/// Checked while text recognition, translation and recording are shown.
+const FEATURE: i32 = 70;
+/// One key button per entry of `shortcuts::BINDINGS`, in the same order.
+const BIND: i32 = 100;
+const BIND_LABEL: i32 = 200;
+
+const TESTED: u32 = WM_APP + 1;
+const EDIT_SETPASSWORDCHAR: u32 = 0x00cc;
+const EDIT_GETPASSWORDCHAR: u32 = 0x00d2;
+const DOT: usize = 0x25cf;
+
+/// Controls shown on every tab.
+const ALL: u8 = 255;
+const GENERAL: u8 = 0;
+const KEYS: u8 = 1;
+const OCR: u8 = 2;
+const ABOUT: u8 = 3;
+const TAB_COUNT: i32 = 4;
+
+const fn rgb(value: u32) -> u32 {
+    (value >> 16) | (value & 0xff00) | ((value & 0xff) << 16)
 }
-const REPAINT: usize = 1;
-const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX;
-const EX_STYLE: u32 = WS_EX_APPWINDOW;
+const WHITE: u32 = rgb(0xffffff);
+const INK: u32 = rgb(0x1d2129);
+const HINT: u32 = rgb(0x7a828e);
+const ACCENT: u32 = rgb(0x0958d9);
+const GOOD: u32 = rgb(0x059669);
+const BAD: u32 = rgb(0xdc2626);
+const EDGE: u32 = rgb(0xc4cad3);
+const RULE: u32 = rgb(0xe8ebef);
+const CHIP: u32 = rgb(0xf6f7f9);
+const PRESSED: u32 = rgb(0xe0eeff);
+
+/// Binding id, column and top of each row on the shortcut tab.
+const ROWS: [(&str, i32, i32); 22] = [
+    ("key_confirm", 0, 72),
+    ("key_cancel", 0, 98),
+    ("key_save", 0, 124),
+    ("key_pin", 0, 150),
+    ("key_scroll", 0, 176),
+    ("key_ocr", 0, 202),
+    ("key_translate", 0, 228),
+    ("key_record", 0, 254),
+    ("key_stop_record", 0, 280),
+    ("key_color", 0, 334),
+    ("key_cycle", 0, 360),
+    ("key_rect", 1, 72),
+    ("key_ellipse", 1, 98),
+    ("key_arrow", 1, 124),
+    ("key_pen", 1, 150),
+    ("key_mosaic", 1, 176),
+    ("key_text", 1, 202),
+    ("key_undo", 1, 228),
+    ("key_copy", 1, 254),
+    ("key_erase", 1, 280),
+    ("key_back", 1, 306),
+    ("key_annotate", 1, 360),
+];
+/// The last two pin shortcuts sit below the table above.
+const EXTRA_ROWS: [(&str, i32, i32); 2] = [("key_toggle", 1, 386), ("key_copy_text", 1, 412)];
+const COLUMN_X: [i32; 2] = [24, 276];
+
+fn row(id: &str) -> Option<(i32, i32)> {
+    ROWS.iter()
+        .chain(&EXTRA_ROWS)
+        .find(|row| row.0 == id)
+        .map(|row| (COLUMN_X[row.1 as usize], row.2))
+}
+
+/// Section titles replace the longer names that had to stand alone.
+fn row_name(binding: usize, language: Language) -> &'static str {
+    let b = &shortcuts::BINDINGS[binding];
+    let (zh, en) = match b.id {
+        "key_color" => ("复制色值", "Copy color"),
+        "key_stop_record" => ("停止录制", "Stop recording"),
+        "key_back" => ("删除（备用）", "Delete (alt)"),
+        "key_toggle" => ("原文 / 译文", "Original / translation"),
+        _ => (b.zh, b.en),
+    };
+    language.text(zh, en)
+}
 
 thread_local! {
-    static ACTIVE: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
+ static ACTIVE:Cell<HWND>=const{Cell::new(null_mut())};
+ static LOOK:Cell<Look>=const{Cell::new(Look{tab:0,recording:None,bold:null_mut(),dpi:96,status:INK,result:HINT})};
+ static FORM:RefCell<Option<Form>>=const{RefCell::new(None)};
 }
 
-struct Window {
+/// What painting needs. Controls repaint synchronously, often while the form is
+/// already borrowed by the command that changed them.
+#[derive(Clone, Copy)]
+struct Look {
+    tab: u8,
+    recording: Option<usize>,
+    bold: HFONT,
+    dpi: i32,
+    /// Text colours of the two status lines.
+    status: u32,
+    result: u32,
+}
+
+fn ink(id: i32) -> Ink {
+    match id {
+        54 => Ink::Title,
+        30 | 33 | 38 | 39 | 48 | 58 | 64 => Ink::Heading,
+        50..=53 => Ink::Group,
+        36 | 37 | 44 | 49 | 55 | 57 => Ink::Hint,
+        _ => Ink::Normal,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ink {
+    Normal,
+    /// The name of the app on the last tab.
+    Title,
+    Heading,
+    Group,
+    Hint,
+}
+
+struct Form {
     backend: WindowsSettings,
     ui: SettingsUi,
-    ctx: Context,
-    painter: EguiSoftwareRender,
-    pixels: Vec<[u8; 4]>,
-    events: Vec<Event>,
-    started: Instant,
-    cursor: CursorIcon,
-    tracking: bool,
-    mouse_button: Option<PointerButton>,
-    pointer: egui::Pos2,
-    suppress_character: bool,
-    high_surrogate: Option<u16>,
-    ime_active: bool,
-    #[cfg(test)]
-    text_caret: Option<egui::Rect>,
+    h: HWND,
+    /// Normal, bold, small and large.
+    fonts: [HFONT; 4],
+    dpi: i32,
+    tab: u8,
+    controls: Vec<(i32, u8)>,
+    /// Numbers connection tests so that a late answer is not shown.
+    test: usize,
+    tested: Option<Status>,
 }
 
-fn fonts(ctx: &Context) {
-    // The settings window only uses proportional text. Keep a bundled
-    // Latin fallback for stripped-down Windows installations and use the
-    // system's CJK and symbol coverage rather than packaging fonts twice.
-    static FONTS: OnceLock<egui::FontDefinitions> = OnceLock::new();
-    let fonts = FONTS.get_or_init(|| {
-        let mut defs = egui::FontDefinitions::empty();
-        let mut register = |name: &str, data: egui::FontData| {
-            defs.font_data.insert(name.to_owned(), Arc::new(data));
-            for family in defs.families.values_mut() {
-                family.push(name.to_owned());
-            }
-        };
-        if let Some(dir) = std::env::var_os("WINDIR") {
-            let folder = std::path::PathBuf::from(dir).join("Fonts");
-            for (name, files) in [
-                ("latin", &["segoeui.ttf", "arial.ttf"][..]),
-                (
-                    "cjk",
-                    &["msyh.ttc", "simhei.ttf", "simsun.ttc", "msjh.ttc"][..],
-                ),
-                ("symbols", &["seguisym.ttf"][..]),
-            ] {
-                if let Some(bytes) = files
-                    .iter()
-                    .find_map(|file| std::fs::read(folder.join(file)).ok())
-                {
-                    register(name, egui::FontData::from_owned(bytes));
-                }
-            }
-        }
-        register(
-            "fallback",
-            egui::FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT),
-        );
-        defs
-    });
-    ctx.set_fonts(fonts.clone());
-}
-fn dpi(hwnd: HWND) -> u32 {
-    match unsafe { GetDpiForWindow(hwnd) } {
-        0 => 96,
-        dpi => dpi,
-    }
+struct Spec {
+    id: i32,
+    class: *const u16,
+    style: u32,
+    page: u8,
+    rect: [i32; 4],
 }
 
-fn logical_point(lp: LPARAM, dpi: u32) -> egui::Pos2 {
-    let ratio = 96. / dpi as f32;
-    pos2(
-        f32::from(lp as i16) * ratio,
-        f32::from((lp >> 16) as i16) * ratio,
-    )
-}
-
-fn modifiers() -> Modifiers {
-    let pressed = |key| unsafe { GetKeyState(i32::from(key)) < 0 };
-    let ctrl = pressed(VK_CONTROL);
-    Modifiers {
-        alt: pressed(VK_MENU),
-        ctrl,
-        shift: pressed(VK_SHIFT),
-        command: ctrl,
-        mac_cmd: false,
-    }
-}
-
-fn key(vk: u16) -> Option<Key> {
-    let name = match vk {
-        VK_LEFT => "ArrowLeft",
-        VK_UP => "ArrowUp",
-        VK_RIGHT => "ArrowRight",
-        VK_DOWN => "ArrowDown",
-        VK_ESCAPE => "Escape",
-        VK_TAB => "Tab",
-        VK_BACK => "Backspace",
-        VK_RETURN => "Enter",
-        VK_SPACE => "Space",
-        VK_INSERT => "Insert",
-        VK_DELETE => "Delete",
-        VK_HOME => "Home",
-        VK_END => "End",
-        VK_PRIOR => "PageUp",
-        VK_NEXT => "PageDown",
-        0x30..=0x39 | 0x41..=0x5a => return Key::from_name(&char::from(vk as u8).to_string()),
-        VK_F1..=VK_F24 => return Key::from_name(&format!("F{}", vk - VK_F1 + 1)),
-        _ => return None,
+fn layout() -> Vec<Spec> {
+    let button = w!("BUTTON");
+    let label = w!("STATIC");
+    let combo = w!("COMBOBOX");
+    let edit = w!("EDIT");
+    let push = BS_OWNERDRAW as u32 | WS_TABSTOP;
+    let drop = CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP;
+    let input = ES_AUTOHSCROLL as u32 | WS_TABSTOP;
+    let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+    let spec = |id, class, style, page, rect| Spec {
+        id,
+        class,
+        style,
+        page,
+        rect,
     };
-    Key::from_name(name)
-}
-
-unsafe fn clipboard_text(hwnd: HWND) -> Option<String> {
-    if OpenClipboard(hwnd) == 0 {
-        return None;
-    }
-    let handle = GetClipboardData(u32::from(CF_UNICODETEXT));
-    let text = if handle.is_null() {
-        None
-    } else {
-        let size = GlobalSize(handle) / size_of::<u16>();
-        let address = GlobalLock(handle).cast::<u16>();
-        if address.is_null() {
-            None
-        } else {
-            let units = std::slice::from_raw_parts(address, size.min(isize::MAX as usize / 2));
-            let end = units
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(units.len());
-            let text = String::from_utf16_lossy(&units[..end]);
-            GlobalUnlock(handle);
-            Some(text)
-        }
-    };
-    CloseClipboard();
-    text
-}
-
-unsafe fn ime_text(ime: HIMC, kind: u32) -> String {
-    let size = ImmGetCompositionStringW(ime, kind, ptr::null_mut(), 0);
-    if size <= 0 {
-        return String::new();
-    }
-    let mut units = vec![0u16; (size as usize).div_ceil(2)];
-    let read = ImmGetCompositionStringW(ime, kind, units.as_mut_ptr().cast(), size as u32);
-    units.truncate(read.max(0) as usize / 2);
-    String::from_utf16_lossy(&units)
-}
-
-impl Window {
-    fn new(backend: WindowsSettings) -> Self {
-        let ctx = Context::default();
-        let mut theme = egui::Visuals::light();
-        theme.weak_text_color = Some(egui::Color32::from_rgb(93, 105, 118));
-        ctx.set_visuals(theme);
-        fonts(&ctx);
-        let ui = SettingsUi::new(&backend);
-        Self {
-            backend,
-            ui,
-            ctx,
-            painter: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
-            pixels: Vec::new(),
-            events: Vec::new(),
-            started: Instant::now(),
-            cursor: CursorIcon::Default,
-            tracking: false,
-            mouse_button: None,
-            pointer: pos2(0., 0.),
-            suppress_character: false,
-            high_surrogate: None,
-            ime_active: false,
-            #[cfg(test)]
-            text_caret: None,
-        }
-    }
-
-    fn key_event(&mut self, hwnd: HWND, vk: u16, pressed: bool, repeat: bool) {
-        let mods = modifiers();
-        if pressed {
-            self.suppress_character = false;
-        }
-        if self.ui.recording() {
-            if !pressed
-                || repeat
-                || matches!(
-                    vk,
-                    VK_SHIFT
-                        | VK_CONTROL
-                        | VK_MENU
-                        | VK_LWIN
-                        | VK_RWIN
-                        | VK_LSHIFT
-                        | VK_RSHIFT
-                        | VK_LCONTROL
-                        | VK_RCONTROL
-                        | VK_LMENU
-                        | VK_RMENU
-                        | VK_PROCESSKEY
-                )
-            {
-                return;
-            }
-            self.suppress_character = true;
-            let windows = unsafe {
-                GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0
-            };
-            let mode = |active, mask| if active { mask } else { 0 };
-            let flags = mode(mods.ctrl, MOD_CONTROL)
-                | mode(mods.shift, MOD_SHIFT)
-                | mode(mods.alt, MOD_ALT)
-                | mode(windows, MOD_WIN);
-            let label = match (vk, flags) {
-                (VK_ESCAPE, 0) => None,
-                (VK_BACK, 0) => Some("none".into()),
-                _ => {
-                    let label = hotkey_label(Hotkey {
-                        mods: flags,
-                        vk: vk.into(),
-                    });
-                    if label == "none" {
-                        return;
-                    }
-                    Some(label)
-                }
-            };
-            self.ui.record_shortcut(label);
-            return;
-        }
-        if pressed && !mods.alt {
-            let clipboard = match (vk, mods.ctrl, mods.shift) {
-                (0x43 | VK_INSERT, true, false) => Some(Event::Copy),
-                (0x58, true, false) | (VK_DELETE, false, true) => Some(Event::Cut),
-                (0x56, true, false) | (VK_INSERT, false, true) => unsafe {
-                    clipboard_text(hwnd).map(Event::Paste)
-                },
-                _ => None,
-            };
-            if let Some(event) = clipboard {
-                self.events.push(event);
-                return;
-            }
-        }
-        if let Some(key) = key(vk) {
-            self.events.push(Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat,
-                modifiers: mods,
-            });
-        }
-    }
-
-    fn character(&mut self, unit: u16) {
-        if self.suppress_character || self.ui.recording() || self.ime_active {
-            return;
-        }
-        if (0xd800..=0xdbff).contains(&unit) {
-            self.high_surrogate = Some(unit);
-            return;
-        }
-        let pair = [self.high_surrogate.take().unwrap_or(0), unit];
-        for ch in char::decode_utf16(pair.into_iter().filter(|&u| u != 0)).filter_map(Result::ok) {
-            if !ch.is_control() {
-                self.events.push(Event::Text(ch.to_string()));
-            }
-        }
-    }
-
-    unsafe fn paint(&mut self, hwnd: HWND, dc: HDC) -> Outcome {
-        let mut client: RECT = zeroed();
-        GetClientRect(hwnd, &mut client);
-        let (w, h) = (client.right, client.bottom);
-        if w <= 0 || h <= 0 || dc.is_null() {
-            return Outcome::Open;
-        }
-        let ratio = dpi(hwnd) as f32 / 96.;
-        // A synchronous Win32 focus message can arrive during window creation
-        // or while state is borrowed. Read the actual keyboard focus each paint.
-        let focused = GetFocus() == hwnd;
-        let mut input = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                pos2(0., 0.),
-                vec2(w as f32 / ratio, h as f32 / ratio),
-            )),
-            time: Some(self.started.elapsed().as_secs_f64()),
-            modifiers: modifiers(),
-            focused,
-            events: std::mem::take(&mut self.events),
-            ..RawInput::default()
-        };
-        if let Some(viewport) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
-            viewport.native_pixels_per_point = Some(ratio);
-            viewport.focused = Some(focused);
-        }
-        self.ui.refresh_ocr(&self.backend);
-        let language = self.ui.draft.language;
-        let mut action = Action::None;
-        let output = self.ctx.run_ui(input, |root| {
-            let chosen = self.ui.show(root);
-            if action == Action::None {
-                action = chosen;
-            }
-        });
-        if self.ui.draft.language != language {
-            SetWindowTextW(hwnd, title(self.ui.draft.language));
-        }
-        match action {
-            Action::Cancel => return Outcome::Close,
-            Action::Save if self.ui.save(&self.backend) == Outcome::Close => return Outcome::Close,
-            Action::Download => self.ui.download(&self.backend),
-            _ => {}
-        }
-        self.cursor = output.platform_output.cursor_icon;
-        for command in output.platform_output.commands {
-            match command {
-                egui::OutputCommand::CopyText(text) => {
-                    export::copy_text(hwnd, &text.encode_utf16().collect::<Vec<_>>());
-                }
-                egui::OutputCommand::OpenUrl(url)
-                    if url.url == env!("CARGO_PKG_REPOSITORY")
-                        && url.url.starts_with("https://github.com/ScalarCore/") =>
-                {
-                    let target: Vec<_> = url.url.encode_utf16().chain([0]).collect();
-                    windows_sys::Win32::UI::Shell::ShellExecuteW(
-                        hwnd,
-                        w!("open"),
-                        target.as_ptr(),
-                        ptr::null(),
-                        ptr::null(),
-                        SW_SHOWNORMAL,
-                    );
-                }
-                _ => {}
-            }
-        }
-        #[cfg(test)]
-        {
-            self.text_caret = output
-                .platform_output
-                .ime
-                .as_ref()
-                .map(|ime| ime.cursor_rect);
-        }
-        if let Some(target) = output.platform_output.ime {
-            let ime = ImmGetContext(hwnd);
-            if !ime.is_null() {
-                let mut form: CANDIDATEFORM = zeroed();
-                form.dwStyle = CFS_CANDIDATEPOS;
-                form.ptCurrentPos = POINT {
-                    x: (target.cursor_rect.left() * ratio) as i32,
-                    y: (target.cursor_rect.bottom() * ratio) as i32,
-                };
-                ImmSetCandidateWindow(ime, &form);
-                ImmReleaseContext(hwnd, ime);
-            }
-        }
-        let dimensions = (w as usize, h as usize);
-        self.pixels.resize(dimensions.0 * dimensions.1, [255; 4]);
-        self.pixels.fill([255; 4]);
-        let mut buffer = BufferMutRef::new(&mut self.pixels, dimensions.0, dimensions.1);
-        let meshes = self.ctx.tessellate(output.shapes, output.pixels_per_point);
-        self.painter.render(
-            &mut buffer,
-            &meshes,
-            &output.textures_delta,
-            output.pixels_per_point,
-        );
-
-        let mut bitmap: BITMAPINFO = zeroed();
-        bitmap.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bitmap.bmiHeader.biWidth = w;
-        bitmap.bmiHeader.biHeight = -h;
-        bitmap.bmiHeader.biPlanes = 1;
-        bitmap.bmiHeader.biBitCount = 32;
-        StretchDIBits(
-            dc,
-            0,
-            0,
-            w,
-            h,
-            0,
-            0,
-            w,
-            h,
-            self.pixels.as_ptr().cast(),
-            &bitmap,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-        KillTimer(hwnd, REPAINT);
-        let delay = output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map(|viewport| viewport.repaint_delay);
-        if action != Action::None {
-            SetTimer(hwnd, REPAINT, 16, None);
-        } else if let Some(delay) = delay.filter(|delay| *delay != std::time::Duration::MAX) {
-            SetTimer(
-                hwnd,
-                REPAINT,
-                delay.as_millis().clamp(16, i32::MAX as u128) as u32,
-                None,
-            );
-        }
-        Outcome::Open
-    }
-}
-
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
-    if msg == WM_NCCREATE {
-        let creation = &*(lp as *const CREATESTRUCTW);
-        Rc::increment_strong_count(creation.lpCreateParams as *const RefCell<Window>);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, creation.lpCreateParams as isize);
-        return 1;
-    }
-    let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Window>;
-    if raw.is_null() {
-        return DefWindowProcW(hwnd, msg, wp, lp);
-    }
-    if msg == WM_NCDESTROY {
-        crate::capture_host::finish_preview(hwnd, true);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        ACTIVE.with(|active| {
-            if active.get() == hwnd {
-                active.set(ptr::null_mut());
-            }
-        });
-        drop(Rc::from_raw(raw));
-        return DefWindowProcW(hwnd, msg, wp, lp);
-    }
-    if msg == WM_CLOSE {
-        DestroyWindow(hwnd);
-        return 0;
-    }
-    if msg == WM_ERASEBKGND {
-        return 1;
-    }
-    Rc::increment_strong_count(raw);
-    let window = Rc::from_raw(raw);
-    if msg == WM_PAINT {
-        let mut paint: PAINTSTRUCT = zeroed();
-        let dc = BeginPaint(hwnd, &mut paint);
-        let outcome = window
-            .try_borrow_mut()
-            .ok()
-            .map(|mut state| state.paint(hwnd, dc));
-        EndPaint(hwnd, &paint);
-        if outcome == Some(Outcome::Close) {
-            DestroyWindow(hwnd);
-        }
-        return 0;
-    }
-    if msg == WM_PRINTCLIENT {
-        if let Ok(mut state) = window.try_borrow_mut() {
-            state.paint(hwnd, wp as HDC);
-        }
-        return 0;
-    }
-    if msg == WM_DPICHANGED {
-        let suggested = &*(lp as *const RECT);
-        SetWindowPos(
-            hwnd,
-            ptr::null_mut(),
-            suggested.left,
-            suggested.top,
-            suggested.right - suggested.left,
-            suggested.bottom - suggested.top,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-        InvalidateRect(hwnd, ptr::null(), 0);
-        return 0;
-    }
-    if msg == WM_GETMINMAXINFO {
-        let info = &mut *(lp as *mut MINMAXINFO);
-        let factor = dpi(hwnd) as i32;
-        info.ptMinTrackSize.x = 410 * factor / 96;
-        info.ptMinTrackSize.y = 335 * factor / 96;
-        return 0;
-    }
-    let Ok(mut state) = window.try_borrow_mut() else {
-        return DefWindowProcW(hwnd, msg, wp, lp);
-    };
-    match msg {
-        WM_TIMER if wp == REPAINT => {
-            KillTimer(hwnd, REPAINT);
-        }
-        WM_SIZE => {}
-        WM_SETFOCUS | WM_KILLFOCUS => {
-            let focused = msg == WM_SETFOCUS;
-            state.events.push(Event::WindowFocused(focused));
-            if !focused {
-                state.ui.record_shortcut(None);
-                state.ime_active = false;
-            }
-        }
-        WM_MOUSEMOVE => {
-            if !state.tracking {
-                state.tracking = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                }) != 0;
-            }
-            let pos = logical_point(lp, dpi(hwnd));
-            state.pointer = pos;
-            state.events.push(Event::PointerMoved(pos));
-        }
-        WM_MOUSELEAVE => {
-            state.tracking = false;
-            if state.mouse_button.is_none() {
-                state.events.push(Event::PointerGone);
-            }
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
-        | WM_RBUTTONDBLCLK => {
-            let pressed = matches!(
-                msg,
-                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK
-            );
-            let button = if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP) {
-                PointerButton::Primary
-            } else {
-                PointerButton::Secondary
-            };
-            let pos = logical_point(lp, dpi(hwnd));
-            state.pointer = pos;
-            state.mouse_button = pressed.then_some(button);
-            state.events.push(Event::PointerButton {
-                pos,
+    let mut all = vec![
+        spec(TABS, button, push, ALL, [16, 1, 60, 39]),
+        spec(TABS + 1, button, push, ALL, [88, 1, 72, 39]),
+        spec(TABS + 2, button, push, ALL, [180, 1, 112, 39]),
+        spec(TABS + 3, button, push, ALL, [312, 1, 48, 39]),
+        spec(30, label, 0, GENERAL, [24, 56, 472, 22]),
+        spec(31, label, 0, GENERAL, [24, 93, 140, 22]),
+        spec(START, button, check, GENERAL, [168, 92, 24, 24]),
+        spec(32, label, 0, GENERAL, [24, 132, 140, 22]),
+        spec(LANG, combo, drop, GENERAL, [168, 127, 200, 200]),
+        spec(33, label, 0, GENERAL, [24, 180, 472, 22]),
+        spec(34, label, 0, GENERAL, [24, 218, 140, 22]),
+        spec(CAPTURE, button, push, GENERAL, [168, 214, 200, 30]),
+        spec(35, label, 0, GENERAL, [24, 256, 140, 22]),
+        spec(PIN, button, push, GENERAL, [168, 252, 200, 30]),
+        spec(36, label, 0, GENERAL, [24, 294, 472, 20]),
+        spec(48, label, 0, GENERAL, [24, 330, 472, 22]),
+        spec(45, label, 0, GENERAL, [24, 367, 140, 22]),
+        spec(FEATURE, button, check, GENERAL, [168, 366, 24, 24]),
+        spec(46, label, 0, GENERAL, [24, 399, 140, 22]),
+        spec(FEATURE + 1, button, check, GENERAL, [168, 398, 24, 24]),
+        spec(47, label, 0, GENERAL, [24, 431, 140, 22]),
+        spec(FEATURE + 2, button, check, GENERAL, [168, 430, 24, 24]),
+        spec(49, label, 0, GENERAL, [24, 466, 472, 20]),
+        spec(50, label, 0, KEYS, [24, 50, 220, 20]),
+        spec(51, label, 0, KEYS, [24, 312, 220, 20]),
+        spec(52, label, 0, KEYS, [276, 50, 220, 20]),
+        spec(53, label, 0, KEYS, [276, 338, 220, 20]),
+    ];
+    for (i, b) in shortcuts::BINDINGS.iter().enumerate() {
+        if let Some((x, y)) = row(b.id) {
+            let i = i as i32;
+            all.push(spec(BIND_LABEL + i, label, 0, KEYS, [x, y + 3, 112, 20]));
+            all.push(spec(
+                BIND + i,
                 button,
-                pressed,
-                modifiers: modifiers(),
-            });
-            drop(state);
-            if pressed {
-                SetFocus(hwnd);
-                SetCapture(hwnd);
-            } else if GetCapture() == hwnd {
-                ReleaseCapture();
-            }
-            InvalidateRect(hwnd, ptr::null(), 0);
-            // Resolve egui focus before any subsequent native key message is delivered.
-            UpdateWindow(hwnd);
-            return 0;
+                push,
+                KEYS,
+                [x + 114, y + 1, 106, 23],
+            ));
         }
-        WM_CAPTURECHANGED => {
-            if let Some(button) = state.mouse_button.take() {
-                let pos = state.pointer;
-                state.events.push(Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: false,
-                    modifiers: modifiers(),
-                });
-                state.events.push(Event::PointerGone);
-            }
+    }
+    all.extend([
+        spec(37, label, 0, KEYS, [24, 454, 472, 20]),
+        spec(RESET, button, push, KEYS, [356, 494, 140, 30]),
+        spec(38, label, 0, OCR, [24, 56, 472, 22]),
+        spec(STATUS, label, SS_NOPREFIX, OCR, [24, 90, 356, 42]),
+        spec(DOWNLOAD, button, push, OCR, [392, 90, 104, 30]),
+        spec(UNINSTALL, button, push, OCR, [392, 90, 104, 30]),
+        spec(39, label, 0, OCR, [24, 144, 472, 22]),
+        spec(40, label, 0, OCR, [24, 184, 138, 22]),
+        spec(PROVIDER, combo, drop, OCR, [168, 180, 328, 200]),
+        spec(41, label, 0, OCR, [24, 222, 138, 22]),
+        spec(URL, edit, input, OCR, [168, 218, 328, 27]),
+        spec(42, label, 0, OCR, [24, 260, 138, 22]),
+        spec(
+            KEY,
+            edit,
+            input | ES_PASSWORD as u32,
+            OCR,
+            [168, 256, 264, 27],
+        ),
+        spec(SHOW, button, push, OCR, [440, 255, 56, 29]),
+        spec(43, label, 0, OCR, [24, 298, 138, 22]),
+        spec(MODEL, edit, input, OCR, [168, 294, 328, 27]),
+        spec(TEST, button, push, OCR, [168, 334, 104, 30]),
+        spec(TEST_RESULT, label, SS_NOPREFIX, OCR, [284, 340, 212, 20]),
+        spec(44, label, 0, OCR, [24, 382, 472, 40]),
+        spec(54, label, 0, ABOUT, [96, 60, 400, 28]),
+        spec(55, label, 0, ABOUT, [96, 92, 400, 20]),
+        spec(56, label, 0, ABOUT, [24, 134, 472, 22]),
+        spec(HOME, button, push, ABOUT, [24, 168, 120, 30]),
+        spec(FEEDBACK, button, push, ABOUT, [156, 168, 120, 30]),
+        spec(UPDATE, button, push, ABOUT, [288, 168, 120, 30]),
+        spec(57, label, 0, ABOUT, [24, 210, 472, 20]),
+        spec(58, label, 0, ABOUT, [24, 250, 472, 22]),
+        spec(59, label, 0, ABOUT, [24, 284, 472, 44]),
+        spec(64, label, 0, ABOUT, [24, 344, 472, 22]),
+        spec(65, label, 0, ABOUT, [24, 378, 472, 44]),
+        spec(ERROR, label, SS_NOPREFIX, ALL, [24, 548, 268, 44]),
+        spec(CANCEL, button, push, ALL, [304, 554, 92, 30]),
+        spec(OK, button, push, ALL, [404, 554, 92, 30]),
+    ]);
+    all
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+unsafe fn text(h: HWND, s: &str) {
+    SetWindowTextW(h, wide(s).as_ptr());
+}
+unsafe fn read(h: HWND) -> String {
+    let mut buf = vec![0; GetWindowTextLengthW(h) as usize + 1];
+    let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
+    String::from_utf16_lossy(&buf[..n as usize])
+}
+unsafe fn fill(dc: HDC, rect: RECT, color: u32) {
+    SetDCBrushColor(dc, color);
+    FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+}
+
+impl Form {
+    unsafe fn item(&self, id: i32) -> HWND {
+        GetDlgItem(self.h, id)
+    }
+    unsafe fn set(&self, id: i32, s: &str) {
+        text(self.item(id), s)
+    }
+    unsafe fn selected(&self, id: i32) -> usize {
+        SendMessageW(self.item(id), CB_GETCURSEL, 0, 0).max(0) as usize
+    }
+    unsafe fn combo(&self, id: i32, values: impl Iterator<Item = &'static str>, index: usize) {
+        let h = self.item(id);
+        SendMessageW(h, CB_RESETCONTENT, 0, 0);
+        for s in values {
+            SendMessageW(h, CB_ADDSTRING, 0, wide(s).as_ptr() as isize);
         }
-        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-            let amount = f32::from((wp >> 16) as i16) / 120.;
-            let delta = if msg == WM_MOUSEWHEEL {
-                vec2(0., amount)
-            } else {
-                vec2(-amount, 0.)
-            };
-            state.events.push(Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Line,
-                delta,
-                modifiers: modifiers(),
-                phase: egui::TouchPhase::Move,
-            });
-        }
-        WM_SETCURSOR if lp as u16 == HTCLIENT as u16 => {
-            let icon = match state.cursor {
-                CursorIcon::Text | CursorIcon::VerticalText => IDC_IBEAM,
-                CursorIcon::PointingHand => IDC_HAND,
-                _ => IDC_ARROW,
-            };
-            SetCursor(LoadCursorW(ptr::null_mut(), icon));
-            return 1;
-        }
-        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
-            let system = matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP);
-            if system && !state.ui.recording() {
-                return DefWindowProcW(hwnd, msg, wp, lp);
-            }
-            if !state.ime_active || matches!(msg, WM_KEYUP | WM_SYSKEYUP) {
-                state.key_event(
-                    hwnd,
-                    wp as u16,
-                    matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN),
-                    (lp & (1 << 30)) != 0,
+        SendMessageW(h, CB_SETCURSEL, index, 0);
+    }
+    fn scale(&self, x: i32) -> i32 {
+        (x * self.dpi + 48) / 96
+    }
+    unsafe fn build(&mut self, instance: HINSTANCE, dpi: i32) -> bool {
+        self.dpi = dpi;
+        let font = |height: i32, weight: i32| {
+            CreateFontW(
+                -((height * dpi + 48) / 96),
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                w!("Microsoft YaHei UI"),
+            )
+        };
+        let old = std::mem::replace(
+            &mut self.fonts,
+            [font(14, 400), font(14, 700), font(12, 400), font(20, 700)],
+        );
+        self.controls.clear();
+        let mut complete = true;
+        for spec in layout() {
+            let mut h = self.item(spec.id);
+            if h.is_null() {
+                let field = matches!(spec.id, URL | KEY | MODEL);
+                h = CreateWindowExW(
+                    if field { WS_EX_CLIENTEDGE } else { 0 },
+                    spec.class,
+                    w!(""),
+                    WS_CHILD | spec.style,
+                    0,
+                    0,
+                    0,
+                    0,
+                    self.h,
+                    spec.id as _,
+                    instance,
+                    null(),
                 );
             }
+            complete &= !h.is_null();
+            let face = match ink(spec.id) {
+                Ink::Heading | Ink::Group => self.fonts[1],
+                Ink::Hint => self.fonts[2],
+                Ink::Title => self.fonts[3],
+                Ink::Normal if (BIND..BIND_LABEL).contains(&spec.id) => self.fonts[2],
+                Ink::Normal => self.fonts[0],
+            };
+            SendMessageW(h, WM_SETFONT, face as usize, 1);
+            let [x, y, width, height] = spec.rect.map(|v| self.scale(v));
+            MoveWindow(h, x, y, width, height, 1);
+            self.controls.push((spec.id, spec.page));
         }
-        WM_SYSCHAR if !state.ui.recording() && !state.suppress_character => {
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-        WM_CHAR | WM_SYSCHAR => state.character(wp as u16),
-        WM_IME_STARTCOMPOSITION => {
-            if !state.ui.recording() {
-                state.ime_active = true;
-                state.events.push(Event::Ime(ImeEvent::Enabled));
+        for font in old {
+            if !font.is_null() {
+                DeleteObject(font);
             }
         }
-        WM_IME_COMPOSITION => {
-            if !state.ui.recording() {
-                let ime = ImmGetContext(hwnd);
-                if !ime.is_null() {
-                    if lp & GCS_RESULTSTR as isize != 0 {
-                        state
-                            .events
-                            .push(Event::Ime(ImeEvent::Commit(ime_text(ime, GCS_RESULTSTR))));
-                    }
-                    if lp & GCS_COMPSTR as isize != 0 {
-                        state
-                            .events
-                            .push(Event::Ime(ImeEvent::Preedit(ime_text(ime, GCS_COMPSTR))));
-                    }
-                    ImmReleaseContext(hwnd, ime);
-                }
-            }
-        }
-        WM_IME_ENDCOMPOSITION => {
-            if state.ime_active {
-                state.ime_active = false;
-                state.events.push(Event::Ime(ImeEvent::Disabled));
-            }
-        }
-        WM_IME_SETCONTEXT => {
-            return DefWindowProcW(hwnd, msg, wp, lp & !(ISC_SHOWUICOMPOSITIONWINDOW as isize))
-        }
-        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        self.show_page();
+        complete
     }
-    InvalidateRect(hwnd, ptr::null(), 0);
-    0
-}
-
-pub(super) fn open(instance: HINSTANCE, backend: WindowsSettings) {
-    unsafe {
-        let previous = ACTIVE.with(Cell::get);
-        if !previous.is_null() && IsWindow(previous) != 0 {
-            ShowWindow(previous, SW_RESTORE);
-            SetForegroundWindow(previous);
-            return;
+    fn publish(&self) {
+        LOOK.set(Look {
+            tab: self.tab,
+            recording: self.ui.recording,
+            bold: self.fonts[1],
+            dpi: self.dpi,
+            status: match self.ui.ocr {
+                OcrStatus::Installed => GOOD,
+                OcrStatus::Failed(_) => BAD,
+                _ => INK,
+            },
+            result: match self.tested {
+                Some(Status::Ok) => GOOD,
+                Some(_) => BAD,
+                None => HINT,
+            },
+        });
+    }
+    unsafe fn show_page(&self) {
+        self.publish();
+        for &(id, page) in &self.controls {
+            let installed = self.ui.ocr == OcrStatus::Installed;
+            let wanted = match id {
+                DOWNLOAD => matches!(
+                    self.ui.ocr,
+                    OcrStatus::Missing { .. } | OcrStatus::Failed(_)
+                ),
+                UNINSTALL => installed,
+                _ => true,
+            };
+            let visible = wanted && (page == ALL || page == self.tab);
+            ShowWindow(self.item(id), if visible { SW_SHOWNA } else { SW_HIDE });
         }
-        let mut class: WNDCLASSW = zeroed();
-        class.lpfnWndProc = Some(procedure);
-        class.style = CS_DBLCLKS;
-        class.hInstance = instance;
-        class.lpszClassName = CLASS;
-        class.hCursor = LoadCursorW(ptr::null_mut(), IDC_ARROW);
-        if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-            return;
+        InvalidateRect(self.h, null(), 1);
+        // The parent clips its children, so the old tab has to be told to repaint.
+        for tab in 0..TAB_COUNT {
+            InvalidateRect(self.item(TABS + tab), null(), 1);
         }
-        let state = Rc::new(RefCell::new(Window::new(backend)));
-        let mut cursor = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut cursor);
-        let initial_title = title(state.borrow().ui.draft.language);
-        let hwnd = CreateWindowExW(
-            EX_STYLE,
-            CLASS,
-            initial_title,
-            STYLE,
-            cursor.x,
-            cursor.y,
-            520,
-            565,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            instance,
-            Rc::as_ptr(&state).cast(),
+    }
+    unsafe fn labels(&self) {
+        let lang = self.ui.draft.language;
+        text(self.h, lang.text("轻框 · 设置", "QingKuang · Settings"));
+        for (id, zh, en) in [
+            (TABS, "通用", "General"),
+            (TABS + 1, "快捷键", "Shortcuts"),
+            (TABS + 2, "识别与翻译", "OCR & translate"),
+            (TABS + 3, "关于", "About"),
+            (54, "轻框截图", "QingKuang"),
+            (
+                55,
+                concat!("版本 ", env!("CARGO_PKG_VERSION"), " · MIT 开源许可"),
+                concat!("Version ", env!("CARGO_PKG_VERSION"), " · MIT license"),
+            ),
+            (
+                56,
+                "用 Rust 编写的 Windows 原生截图工具，免费开源。",
+                "A free, open source screenshot tool for Windows, written in Rust.",
+            ),
+            (HOME, "项目主页", "Project page"),
+            (FEEDBACK, "反馈问题", "Report an issue"),
+            (UPDATE, "检查更新", "Check updates"),
+            (
+                57,
+                "觉得好用，欢迎到项目主页点个 Star。",
+                "If you like it, a star on the project page is welcome.",
+            ),
+            (58, "隐私", "Privacy"),
+            (
+                59,
+                "截图和文字识别都在本机处理。使用翻译时，识别出的文字会发送给你选择的翻译服务。",
+                "Screenshots and text recognition stay on this PC. Translation sends the recognized text to the service you choose.",
+            ),
+            (64, "第三方组件", "Third-party components"),
+            (
+                65,
+                "可选的文字识别使用 PP-OCRv5 模型和 ONNX Runtime，在设置中下载后才会安装。",
+                "Optional text recognition uses the PP-OCRv5 models and ONNX Runtime, installed only when you download them.",
+            ),
+            (30, "启动与语言", "Startup and language"),
+            (31, "开机自动启动", "Launch at sign-in"),
+            (32, "界面语言", "Language"),
+            (33, "全局快捷键", "Global shortcuts"),
+            (34, "截图", "Capture screen"),
+            (35, "贴出剪贴板图片", "Pin clipboard"),
+            (
+                36,
+                "点右侧按键即可修改；退格键清除，Esc 取消录入。",
+                "Click a key to edit. Backspace clears it. Esc cancels.",
+            ),
+            (48, "功能", "Features"),
+            (45, "文字识别", "Text recognition"),
+            (46, "截图翻译", "Translation"),
+            (47, "屏幕录制", "Screen recording"),
+            (
+                49,
+                "取消勾选后，工具栏按钮和对应快捷键一起隐藏。",
+                "Unchecked features lose their toolbar button and shortcut.",
+            ),
+            (50, "截图时", "While capturing"),
+            (51, "框选前", "Before selecting"),
+            (52, "标注", "Annotating"),
+            (53, "贴图窗口", "Pinned image"),
+            (
+                37,
+                "点某个按键即可改键；退格键清除，Esc 取消录入。",
+                "Click a key to edit. Backspace clears it. Esc cancels.",
+            ),
+            (RESET, "恢复默认快捷键", "Restore defaults"),
+            (38, "本地文字识别", "Local text recognition"),
+            (UNINSTALL, "卸载模型", "Uninstall"),
+            (39, "截图翻译", "Translation"),
+            (40, "翻译服务", "Provider"),
+            (41, "接口地址", "Base URL"),
+            (42, "API Key", "API Key"),
+            (43, "模型", "Model"),
+            (TEST, "测试连接", "Test"),
+            (OK, "保存", "Save"),
+            (CANCEL, "取消", "Cancel"),
+        ] {
+            self.set(id, lang.text(zh, en));
+        }
+        for i in 0..shortcuts::BINDINGS.len() {
+            self.set(BIND_LABEL + i as i32, row_name(i, lang));
+        }
+        self.reveal_label();
+        self.services();
+        self.keys();
+        self.ocr();
+        self.result();
+        InvalidateRect(self.h, null(), 1);
+    }
+    /// The service list and the note below it follow the language and the choice.
+    unsafe fn services(&self) {
+        let d = &self.ui.draft;
+        let lang = d.language;
+        self.combo(
+            PROVIDER,
+            Provider::ALL.into_iter().map(|p| match p {
+                Provider::Google => lang.text("谷歌翻译（免费）", p.name()),
+                Provider::Microsoft => lang.text("微软翻译（免费）", p.name()),
+                _ => p.name(),
+            }),
+            Provider::ALL
+                .iter()
+                .position(|v| v == &d.provider)
+                .unwrap_or(0),
         );
-        if hwnd.is_null() {
-            return;
-        }
-        ACTIVE.with(|active| active.set(hwnd));
-        let factor = dpi(hwnd) as i32;
-        let mut bounds = RECT {
-            left: 0,
-            top: 0,
-            right: 520 * factor / 96,
-            bottom: 610 * factor / 96,
-        };
-        AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, EX_STYLE, dpi(hwnd));
-        let mut monitor: MONITORINFO = zeroed();
-        monitor.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(
-            MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        ) != 0
+        self.set(
+            44,
+            if d.provider.free() {
+                lang.text(
+                    "非官方网页接口，可能限流或失效。截图文字会发给该服务。",
+                    "Unofficial web endpoint, may stop working. Text is sent to it.",
+                )
+            } else {
+                lang.text(
+                    "翻译只发送文字，不上传截图。密钥经 Windows 加密后保存在本机。",
+                    "Only text is sent. Keys are encrypted by Windows and stored locally.",
+                )
+            },
+        );
+    }
+    unsafe fn reveal_label(&self) {
+        let hidden = SendMessageW(self.item(KEY), EDIT_GETPASSWORDCHAR, 0, 0) != 0;
+        let lang = self.ui.draft.language;
+        self.set(
+            SHOW,
+            if hidden {
+                lang.text("显示", "Show")
+            } else {
+                lang.text("隐藏", "Hide")
+            },
+        );
+    }
+    unsafe fn keys(&self) {
+        self.publish();
+        let d = &self.ui.draft;
+        let bindings = (0..d.local_keys.len()).map(|i| (BIND + i as i32, i + 2, &d.local_keys[i]));
+        for (id, index, label) in [(CAPTURE, 0, &d.shortcuts[0]), (PIN, 1, &d.shortcuts[1])]
+            .into_iter()
+            .chain(bindings)
         {
-            let work = monitor.rcWork;
-            let w = (bounds.right - bounds.left).min(work.right - work.left);
-            let h = (bounds.bottom - bounds.top).min(work.bottom - work.top);
-            SetWindowPos(
-                hwnd,
-                ptr::null_mut(),
-                (work.left + work.right - w) / 2,
-                (work.top + work.bottom - h) / 2,
-                w,
-                h,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+            self.set(
+                id,
+                if self.ui.recording == Some(index) {
+                    d.language.text("请按组合键…", "Press keys…")
+                } else if label == "none" {
+                    d.language.text("未设置", "Unassigned")
+                } else {
+                    label
+                },
             );
+            InvalidateRect(self.item(id), null(), 1);
         }
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
+    }
+    unsafe fn ocr(&self) {
+        let lang = self.ui.draft.language;
+        let status = match &self.ui.ocr {
+            OcrStatus::Missing { fallback } => lang
+                .text(
+                    fallback,
+                    "Windows OCR active. Install PP-OCRv5 for translation.",
+                )
+                .to_owned(),
+            OcrStatus::Installed => lang
+                .text(
+                    "● PP-OCRv5 已安装，识别全程在本机完成",
+                    "● PP-OCRv5 installed, runs on this PC",
+                )
+                .into(),
+            OcrStatus::Downloading(n) => {
+                format!("{} {}%", lang.text("正在下载", "Downloading"), n / 10)
+            }
+            OcrStatus::Failed(e) => e.clone(),
+        };
+        self.publish();
+        self.set(STATUS, &status);
+        self.set(
+            DOWNLOAD,
+            if matches!(self.ui.ocr, OcrStatus::Failed(_)) {
+                lang.text("重试", "Retry")
+            } else {
+                lang.text("下载模型", "Install")
+            },
+        );
+        self.show_page();
+    }
+    unsafe fn result(&self) {
+        let lang = self.ui.draft.language;
+        let message = match self.tested {
+            None if self.test % 2 == 1 => lang.text("正在连接…", "Connecting…"),
+            None => "",
+            Some(Status::Ok) => lang.text("✓ 连接正常", "✓ Connected"),
+            Some(Status::NoKey) => lang.text("请先填写 API Key", "Enter an API key first"),
+            Some(Status::Network) => lang.text("✗ 网络或地址有误", "✗ Cannot reach server"),
+            Some(Status::Auth) => lang.text("✗ Key 无效或无权限", "✗ Key rejected"),
+            Some(Status::Balance) => lang.text("✗ 账户余额不足", "✗ Insufficient balance"),
+            Some(Status::Server) => lang.text("✗ 服务返回错误", "✗ Server error"),
+        };
+        self.publish();
+        self.set(TEST_RESULT, message);
+        InvalidateRect(self.item(TEST_RESULT), null(), 1);
+    }
+    /// An odd counter means a test is running for the values on screen.
+    unsafe fn forget_test(&mut self) {
+        self.test = (self.test | 1) + 1;
+        self.tested = None;
+        self.result();
+    }
+    unsafe fn start_test(&mut self) {
+        self.sync();
+        self.forget_test();
+        self.test += 1;
+        self.result();
+        let (number, window) = (self.test, self.h as usize);
+        let d = &self.ui.draft;
+        let (provider, key, model) = (d.provider, d.api_key.clone(), d.model.clone());
+        let url = d.custom_base_url.clone();
+        let started = std::thread::Builder::new()
+            .name("API test".into())
+            .spawn(move || {
+                let status = translation::test_connection(provider, &key, &model, &url);
+                PostMessageW(window as HWND, TESTED, number, status as isize);
+            });
+        if started.is_err() {
+            self.finish_test(number, Status::Network);
+        }
+    }
+    unsafe fn finish_test(&mut self, number: usize, status: Status) {
+        if number == self.test {
+            self.tested = Some(status);
+            self.result();
+        }
+    }
+    unsafe fn account(&mut self) {
+        let d = &self.ui.draft;
+        let custom = d.provider == Provider::Custom;
+        EnableWindow(self.item(URL), custom as i32);
+        self.set(
+            URL,
+            if custom {
+                &d.custom_base_url
+            } else {
+                d.provider.base_url()
+            },
+        );
+        self.set(KEY, &d.api_key);
+        self.set(MODEL, &d.model);
+        for id in [KEY, SHOW, MODEL] {
+            EnableWindow(self.item(id), i32::from(!d.provider.free()));
+        }
+        self.services();
+        self.forget_test();
+    }
+    unsafe fn sync(&mut self) {
+        self.ui.draft.api_key = read(self.item(KEY));
+        self.ui.draft.model = read(self.item(MODEL));
+        if self.ui.draft.provider == Provider::Custom {
+            self.ui.draft.custom_base_url = read(self.item(URL));
+        }
+        self.ui.draft.autostart = SendMessageW(self.item(START), BM_GETCHECK, 0, 0) != 0;
+        for i in 0..3 {
+            let shown = SendMessageW(self.item(FEATURE + i), BM_GETCHECK, 0, 0) != 0;
+            self.ui.draft.hidden[i as usize] = !shown;
+        }
+    }
+    unsafe fn command(&mut self, id: i32, notice: u32) -> bool {
+        if matches!(id, URL | KEY | MODEL) {
+            if notice == EN_CHANGE {
+                if id == URL && self.ui.draft.provider == Provider::Custom {
+                    // Never reuse a key after editing the destination, even via Undo.
+                    self.set(KEY, "");
+                }
+                self.forget_test();
+            }
+            return false;
+        }
+        if matches!(id, LANG | PROVIDER) {
+            if notice != CBN_SELCHANGE {
+                return false;
+            }
+        } else if notice != BN_CLICKED {
+            return false;
+        }
+        self.ui.record_shortcut(None);
+        self.set(ERROR, "");
+        match id {
+            LANG => {
+                self.ui.draft.language = if self.selected(LANG) == 1 {
+                    Language::En
+                } else {
+                    Language::Zh
+                };
+                self.labels();
+            }
+            CAPTURE | PIN => self.ui.recording = Some((id - CAPTURE) as usize),
+            BIND..BIND_LABEL => self.ui.recording = Some(2 + (id - BIND) as usize),
+            RESET => self.ui.draft.local_keys = shortcuts::defaults(),
+            PROVIDER => {
+                self.sync();
+                self.ui
+                    .switch_provider(Provider::ALL[self.selected(PROVIDER)]);
+                self.account();
+            }
+            SHOW => {
+                let key = self.item(KEY);
+                let hidden = SendMessageW(key, EDIT_GETPASSWORDCHAR, 0, 0) != 0;
+                SendMessageW(key, EDIT_SETPASSWORDCHAR, if hidden { 0 } else { DOT }, 0);
+                InvalidateRect(key, null(), 1);
+                self.reveal_label();
+            }
+            TEST => self.start_test(),
+            DOWNLOAD => {
+                self.ui.download(&self.backend);
+                self.ocr();
+            }
+            TABS..=63 => {
+                self.tab = (id - TABS) as u8;
+                self.show_page();
+            }
+            OK => {
+                self.sync();
+                if self.ui.save(&self.backend) == Outcome::Close {
+                    return true;
+                }
+                self.set(ERROR, self.ui.error.as_deref().unwrap_or_default());
+            }
+            CANCEL => return true,
+            _ => {}
+        }
+        self.keys();
+        false
+    }
+
+    unsafe fn uninstall(&mut self) {
+        self.ui.uninstall(&self.backend);
+        self.set(ERROR, self.ui.error.as_deref().unwrap_or_default());
+        self.ocr();
     }
 }
-
+const SS_NOPREFIX: u32 = 0x80;
 #[cfg(not(test))]
 pub(super) fn active_window() -> HWND {
     ACTIVE.get()
 }
-pub(super) fn close() {
-    let hwnd = ACTIVE.with(Cell::get);
-    if !hwnd.is_null() {
+pub(super) fn show_translation() {
+    with_form(|f| {
+        f.tab = OCR;
         unsafe {
-            DestroyWindow(hwnd);
+            f.show_page();
+            SetFocus(f.item(KEY));
+        }
+        false
+    });
+}
+pub(super) fn close() {
+    unsafe {
+        if !ACTIVE.get().is_null() {
+            DestroyWindow(ACTIVE.get());
         }
     }
 }
-
-pub(super) fn record_global_shortcut(label: String) -> bool {
-    let hwnd = ACTIVE.with(Cell::get);
-    if hwnd.is_null() || unsafe { GetForegroundWindow() } != hwnd {
-        return false;
-    }
-    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const RefCell<Window>;
-    let Some(window) = (unsafe { raw.as_ref() }) else {
-        return false;
+// Native controls issue synchronous notifications during initialization and updates.
+fn with_form(f: impl FnOnce(&mut Form) -> bool) -> bool {
+    FORM.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut state| state.as_mut().map(f))
+            .unwrap_or(false)
+    })
+}
+/// Text colour and background for labels, the checkbox and the fields.
+unsafe fn color(dc: HDC, control: HWND) -> isize {
+    let look = LOOK.get();
+    let id = GetDlgCtrlID(control);
+    let mut color = match ink(id) {
+        Ink::Normal | Ink::Heading | Ink::Title => INK,
+        Ink::Group => ACCENT,
+        Ink::Hint => HINT,
     };
-    let Ok(mut state) = window.try_borrow_mut() else {
-        return false;
-    };
-    if !state.ui.recording() {
-        return false;
+    let mut back = WHITE;
+    match id {
+        STATUS => color = look.status,
+        TEST_RESULT => color = look.result,
+        ERROR => color = BAD,
+        URL | KEY | MODEL if IsWindowEnabled(control) == 0 => {
+            color = HINT;
+            back = CHIP;
+        }
+        _ => {}
     }
-    state.ui.record_shortcut(Some(label));
-    unsafe {
-        InvalidateRect(hwnd, ptr::null(), 0);
-    }
-    true
+    SetTextColor(dc, color);
+    SetBkColor(dc, back);
+    SetDCBrushColor(dc, back);
+    GetStockObject(DC_BRUSH) as isize
 }
 
+unsafe fn draw_button(item: &DRAWITEMSTRUCT) {
+    let look = LOOK.get();
+    let scale = |x: i32| (x * look.dpi + 48) / 96;
+    let (dc, rect, id) = (item.hDC, item.rcItem, item.CtlID as i32);
+    let pressed = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
+    let tab = (TABS..TABS + TAB_COUNT).contains(&id);
+    let recording = match look.recording {
+        Some(0) => id == CAPTURE,
+        Some(1) => id == PIN,
+        Some(n) => id == BIND + n as i32 - 2,
+        None => false,
+    };
+    fill(dc, rect, WHITE);
+    let current = tab && look.tab == (id - TABS) as u8;
+    let mut color = INK;
+    if tab {
+        color = if current { ACCENT } else { HINT };
+        if current || focused {
+            let line = RECT {
+                top: rect.bottom - scale(2),
+                ..rect
+            };
+            fill(dc, line, if current { ACCENT } else { EDGE });
+        }
+    } else {
+        let primary = id == OK;
+        let chip = matches!(id, CAPTURE | PIN) || (BIND..BIND_LABEL).contains(&id);
+        let back = if primary {
+            if pressed {
+                rgb(0x0747ad)
+            } else {
+                ACCENT
+            }
+        } else if pressed || recording {
+            PRESSED
+        } else if chip || matches!(id, CANCEL | RESET) {
+            CHIP
+        } else {
+            WHITE
+        };
+        let edge = if primary || recording || focused {
+            ACCENT
+        } else {
+            EDGE
+        };
+        if primary {
+            color = WHITE;
+        }
+        let pen = CreatePen(PS_SOLID, 1, edge);
+        let old_pen = SelectObject(dc, pen);
+        let old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, back);
+        let radius = scale(6);
+        RoundRect(
+            dc,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            radius,
+            radius,
+        );
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        DeleteObject(pen);
+        if primary && focused {
+            let inset = scale(3);
+            let mut ring = rect;
+            InflateRect(&mut ring, -inset, -inset);
+            DrawFocusRect(dc, &ring);
+        }
+    }
+    let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
+    let face = if current { look.bold } else { font };
+    let old = SelectObject(dc, face);
+    SetBkMode(dc, TRANSPARENT as _);
+    SetTextColor(dc, color);
+    let label = wide(&read(item.hwndItem));
+    let mut area = rect;
+    DrawTextW(
+        dc,
+        label.as_ptr(),
+        -1,
+        &mut area,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(dc, old);
+}
+
+/// Thin rules under the tabs, the section titles and the key rows.
+unsafe fn paint(dc: HDC) {
+    let look = LOOK.get();
+    let scale = |x: i32| (x * look.dpi + 48) / 96;
+    let rule = |x: i32, y: i32, width: i32| {
+        let (left, top) = (scale(x), scale(y));
+        let area = RECT {
+            left,
+            top,
+            right: scale(x + width),
+            bottom: top + 1,
+        };
+        fill(dc, area, RULE);
+    };
+    rule(0, 40, WIDTH);
+    rule(0, 542, WIDTH);
+    match look.tab {
+        GENERAL => {
+            rule(24, 80, 472);
+            rule(24, 204, 472);
+            rule(24, 354, 472);
+        }
+        KEYS => {
+            for &(_, column, y) in ROWS.iter().chain(&EXTRA_ROWS) {
+                rule(COLUMN_X[column as usize], y + 25, 220);
+            }
+        }
+        ABOUT => {
+            rule(24, 274, 472);
+            rule(24, 368, 472);
+            let size = scale(56);
+            let logo = crate::tray_icon::qk_tray_icon(size);
+            DrawIconEx(
+                dc,
+                scale(24),
+                scale(58),
+                logo,
+                size,
+                size,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+            DestroyIcon(logo);
+        }
+        _ => {
+            rule(24, 80, 472);
+            rule(24, 168, 472);
+        }
+    }
+}
+pub(super) fn record_global_shortcut(label: String) -> bool {
+    unsafe {
+        if ACTIVE.get().is_null() || GetForegroundWindow() != ACTIVE.get() {
+            return false;
+        }
+    }
+    record(Some(label))
+}
+fn record(label: Option<String>) -> bool {
+    with_form(|f| {
+        if !f.ui.recording() {
+            return false;
+        }
+        f.ui.record_shortcut(label);
+        unsafe {
+            f.keys();
+        }
+        true
+    })
+}
+unsafe fn key(vk: u16) -> bool {
+    if !with_form(|f| f.ui.recording()) {
+        return false;
+    }
+    if matches!(
+        vk,
+        VK_CONTROL
+            | VK_MENU
+            | VK_SHIFT
+            | VK_LWIN
+            | VK_RWIN
+            | VK_PROCESSKEY
+            | VK_LCONTROL
+            | VK_RCONTROL
+            | VK_LMENU
+            | VK_RMENU
+            | VK_LSHIFT
+            | VK_RSHIFT
+    ) {
+        return true;
+    }
+    let down = |key: u16| GetKeyState(key as i32) < 0;
+    let mut mods = 0;
+    for (k, flag) in [
+        (VK_CONTROL, MOD_CONTROL),
+        (VK_MENU, MOD_ALT),
+        (VK_SHIFT, MOD_SHIFT),
+        (VK_LWIN, MOD_WIN),
+        (VK_RWIN, MOD_WIN),
+    ] {
+        if down(k) {
+            mods |= flag;
+        }
+    }
+    match (vk, mods) {
+        (VK_ESCAPE, 0) => record(None),
+        (VK_BACK, 0) => record(Some("none".into())),
+        _ => {
+            let label = hotkey_label(Hotkey {
+                mods,
+                vk: vk.into(),
+            });
+            label == "none" || record(Some(label))
+        }
+    }
+}
+pub(super) fn handle_message(msg: &MSG) -> bool {
+    unsafe {
+        let h = ACTIVE.get();
+        if h.is_null() || (h != msg.hwnd && IsChild(h, msg.hwnd) == 0) {
+            return false;
+        }
+        if matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            record(None);
+        }
+        if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && key(msg.wParam as u16) {
+            return true;
+        }
+        if msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN as usize {
+            let id = GetDlgCtrlID(msg.hwnd);
+            if matches!(id, URL | KEY | MODEL) {
+                SendMessageW(h, WM_COMMAND, OK as usize, 0);
+                return true;
+            }
+            // Owner-drawn buttons do not claim Enter themselves.
+            let style = GetWindowLongW(msg.hwnd, GWL_STYLE) as u32;
+            if style & BS_TYPEMASK as u32 == BS_OWNERDRAW as u32 {
+                SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+                return true;
+            }
+        }
+        IsDialogMessageW(h, msg) != 0
+    }
+}
+unsafe extern "system" fn procedure(h: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    match msg {
+        WM_COMMAND => {
+            let (id, notice) = ((wp & 65535) as i32, (wp >> 16) as u32);
+            if id == UNINSTALL && notice == BN_CLICKED {
+                confirm_uninstall(h);
+            } else if matches!(id, HOME | FEEDBACK) && notice == BN_CLICKED {
+                crate::updates::browse(h, if id == HOME { "" } else { "/issues" });
+            } else if id == UPDATE && notice == BN_CLICKED {
+                let mut controller = null_mut();
+                with_form(|f| {
+                    controller = f.backend.controller;
+                    false
+                });
+                crate::updates::start(controller, false);
+            } else if with_form(|f| f.command(id, notice)) {
+                DestroyWindow(h);
+            }
+        }
+        TESTED => {
+            let status = [
+                Status::Ok,
+                Status::NoKey,
+                Status::Network,
+                Status::Auth,
+                Status::Balance,
+                Status::Server,
+            ]
+            .into_iter()
+            .find(|&status| status as isize == lp)
+            .unwrap_or(Status::Server);
+            with_form(|f| {
+                f.finish_test(wp, status);
+                false
+            });
+        }
+        WM_DRAWITEM => {
+            draw_button(&*(lp as *const DRAWITEMSTRUCT));
+            return 1;
+        }
+        WM_CTLCOLORSTATIC => return color(wp as HDC, lp as HWND),
+        WM_PAINT => {
+            let mut p: PAINTSTRUCT = zeroed();
+            let dc = BeginPaint(h, &mut p);
+            paint(dc);
+            EndPaint(h, &p);
+        }
+        WM_TIMER => {
+            with_form(|f| {
+                if matches!(f.ui.ocr, OcrStatus::Downloading(_)) {
+                    f.ui.refresh_ocr(&f.backend);
+                    f.ocr();
+                }
+                false
+            });
+        }
+        WM_ACTIVATE if wp & 65535 == 0 => {
+            record(None);
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN if key(wp as u16) => {}
+        WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+            DestroyWindow(h);
+        }
+        WM_KEYDOWN if wp == VK_RETURN as usize => {
+            SendMessageW(h, WM_COMMAND, OK as usize, 0);
+        }
+        WM_DPICHANGED => {
+            let r = &*(lp as *const RECT);
+            SetWindowPos(
+                h,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            with_form(|f| {
+                f.build(
+                    GetWindowLongPtrW(h, GWLP_HINSTANCE) as _,
+                    (wp & 65535) as i32,
+                )
+            });
+        }
+        WM_NCDESTROY => {
+            ACTIVE.set(null_mut());
+            if let Some(f) = FORM.take() {
+                let _ = f.fonts.map(|font| DeleteObject(font));
+            }
+            return DefWindowProcW(h, msg, wp, lp);
+        }
+        _ => return DefWindowProcW(h, msg, wp, lp),
+    }
+    0
+}
+pub(super) fn open(instance: HINSTANCE, backend: WindowsSettings) {
+    unsafe {
+        if !ACTIVE.get().is_null() {
+            ShowWindow(ACTIVE.get(), SW_RESTORE);
+            SetForegroundWindow(ACTIVE.get());
+            return;
+        }
+        let mut class: WNDCLASSW = zeroed();
+        class.lpfnWndProc = Some(procedure);
+        class.hInstance = instance;
+        class.lpszClassName = CLASS;
+        class.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+        class.hIcon = LoadIconW(instance, 1 as _);
+        class.hbrBackground = GetStockObject(WHITE_BRUSH) as _;
+        if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return;
+        }
+        let mut p = zeroed();
+        GetCursorPos(&mut p);
+        let mut m: MONITORINFO = zeroed();
+        m.cbSize = size_of::<MONITORINFO>() as _;
+        if GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut m) == 0 {
+            return;
+        }
+        let r = m.rcWork;
+        let h = CreateWindowExW(
+            WS_EX_APPWINDOW,
+            CLASS,
+            w!("QingKuang"),
+            STYLE,
+            r.left,
+            r.top,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        if h.is_null() {
+            return;
+        }
+        ACTIVE.set(h);
+        let dpi = GetDpiForWindow(h);
+        // Fit the entire form on small displays with high scaling.
+        let mut frame: RECT = zeroed();
+        AdjustWindowRectExForDpi(&mut frame, STYLE, 0, WS_EX_APPWINDOW, dpi);
+        let scale = (dpi as i32)
+            .min((r.bottom - r.top - frame.bottom + frame.top) * 96 / HEIGHT)
+            .min((r.right - r.left - frame.right + frame.left) * 96 / WIDTH)
+            .max(1);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: WIDTH * scale / 96,
+            bottom: HEIGHT * scale / 96,
+        };
+        AdjustWindowRectExForDpi(&mut rect, STYLE, 0, WS_EX_APPWINDOW, dpi);
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        MoveWindow(
+            h,
+            (r.right + r.left - width) / 2,
+            (r.top + r.bottom - height) / 2,
+            width,
+            height,
+            0,
+        );
+        let mut f = Form {
+            ui: SettingsUi::new(&backend),
+            backend,
+            h,
+            fonts: [null_mut(); 4],
+            dpi: scale,
+            tab: GENERAL,
+            controls: Vec::new(),
+            test: 0,
+            tested: None,
+        };
+        if !f.build(instance, scale) {
+            DestroyWindow(h);
+            let _ = f.fonts.map(|font| DeleteObject(font));
+            return;
+        }
+        let d = &f.ui.draft;
+        f.combo(
+            LANG,
+            ["简体中文", "English"].into_iter(),
+            usize::from(d.language == Language::En),
+        );
+        SendMessageW(f.item(KEY), EDIT_SETPASSWORDCHAR, DOT, 0);
+        f.combo(
+            PROVIDER,
+            Provider::ALL.into_iter().map(Provider::name),
+            Provider::ALL
+                .iter()
+                .position(|v| v == &d.provider)
+                .unwrap_or(0),
+        );
+        SendMessageW(f.item(START), BM_SETCHECK, d.autostart as usize, 0);
+        for (i, hidden) in d.hidden.into_iter().enumerate() {
+            let shown = usize::from(!hidden);
+            SendMessageW(f.item(FEATURE + i as i32), BM_SETCHECK, shown, 0);
+        }
+        f.account();
+        f.labels();
+        FORM.set(Some(f));
+        SetTimer(h, 1, 250, None);
+        ShowWindow(h, SW_SHOW);
+        SetForegroundWindow(h);
+        SetFocus(GetDlgItem(h, CAPTURE));
+    }
+}
+unsafe fn confirm_uninstall(h: HWND) {
+    let Some(lang) = FORM.with(|cell| {
+        let state = cell.try_borrow().ok()?;
+        state.as_ref().map(|f| f.ui.draft.language)
+    }) else {
+        return;
+    };
+    let question = wide(lang.text(
+        "卸载后文字识别改用 Windows 自带功能，截图翻译暂时不能用。可随时重新下载（约 35 MB）。\n\n确定卸载吗？",
+        "Text recognition falls back to Windows OCR and translation stops working. You can download the models again (about 35 MB).\n\nUninstall?",
+    ));
+    let title = wide(lang.text("卸载识别模型", "Uninstall models"));
+    let flags = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2;
+    if MessageBoxW(h, question.as_ptr(), title.as_ptr(), flags) == IDYES {
+        with_form(|f| {
+            f.uninstall();
+            false
+        });
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{settings, settings_ui::Language, settings_window::qk_open_settings};
+    use std::ptr;
     use windows_sys::Win32::{
         Foundation::GENERIC_ALL,
         System::{
@@ -812,7 +1313,7 @@ mod tests {
     #[test]
     fn settings_window_switches_languages_and_reloads_on_private_desktop() {
         use crate::platform::windows::shortcuts;
-        let _keys = shortcuts::TEST_LOCK.lock().unwrap();
+        let _keys = shortcuts::test_lock();
         unsafe {
             let previous = GetThreadDesktop(GetCurrentThreadId());
             let name = format!("QingKuang.SettingsTest.{}", std::process::id());
@@ -843,101 +1344,59 @@ mod tests {
                 hwnd
             };
             let hwnd = open_window();
-            let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Window>;
-            assert_eq!((*raw).borrow().ui.draft.language, Language::Zh);
-            let mut area: RECT = zeroed();
-            GetClientRect(hwnd, &mut area);
-            let d = dpi(hwnd) as i32;
-            let click = |x: i32, y: i32| {
-                let at = (x | y << 16) as isize;
-                for msg in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] {
-                    SendMessageW(hwnd, msg, 0, at);
-                    UpdateWindow(hwnd);
-                }
+
+            let click = |id| {
+                SendMessageW(GetDlgItem(hwnd, id), BM_CLICK, 0, 0);
             };
-            click(area.right - 50 * d / 96, 25 * d / 96);
-            assert_eq!((*raw).borrow().ui.draft.language, Language::En);
-            InvalidateRect(hwnd, ptr::null(), 0);
-            UpdateWindow(hwnd);
-            {
-                let mut host = (*raw).borrow_mut();
-                host.ui.switch_provider(crate::provider::Provider::OpenAI);
-                assert_eq!(host.ui.draft.api_key, "second-test");
-                host.ui.draft.model = "test-model".into();
-                host.ui.draft.api_key.clear();
-            }
-            InvalidateRect(hwnd, ptr::null(), 0);
-            UpdateWindow(hwnd);
-            let redraw = || {
-                InvalidateRect(hwnd, ptr::null(), 0);
-                UpdateWindow(hwnd);
-            };
-            let assert_caret = || {
-                let host = (*raw).borrow();
-                let caret = host
-                    .text_caret
-                    .expect("API Key must have an insertion point");
-                let scale = d as f32 / 96.0;
-                let x = (caret.center().x * scale).round() as usize;
-                let y = (caret.center().y * scale).round() as usize;
-                let stride = area.right as usize;
-                assert!(
-                    (x.saturating_sub(2)..=x + 2).any(|x| {
-                        let [b, g, r, _] = host.pixels[y * stride + x];
-                        r < 45 && g > 65 && g > b
-                    }),
-                    "insertion point must be painted, not just focused"
+            let provider = |index| {
+                let combo = GetDlgItem(hwnd, PROVIDER);
+                SendMessageW(combo, CB_SETCURSEL, index, 0);
+                SendMessageW(
+                    hwnd,
+                    WM_COMMAND,
+                    PROVIDER as usize | ((CBN_SELCHANGE as usize) << 16),
+                    combo as isize,
                 );
             };
-            let area_key = (*raw)
-                .borrow()
-                .ui
-                .key_field_rect
-                .expect("API Key is visible");
-            let x = (area_key.center().x * d as f32 / 96.0) as i32;
-            let y = (area_key.center().y * d as f32 / 96.0) as i32;
-            let at = (x | y << 16) as isize;
-            click(x, y);
-            assert_caret();
-            SendMessageW(hwnd, WM_LBUTTONDBLCLK, 0, at);
-            SendMessageW(hwnd, WM_LBUTTONUP, 0, at);
-            // Advance to the old caret's invisible phase without waiting in the test.
-            (*raw).borrow_mut().started -= std::time::Duration::from_millis(700);
-            redraw();
-            assert_caret();
-            SendMessageW(hwnd, WM_CHAR, 'T' as usize, 0);
-            redraw();
-            assert_eq!((*raw).borrow().ui.draft.api_key, "T");
-            let click_rect = |index: usize| {
-                let pos = (*raw).borrow().ui.shortcut_rects[index].unwrap().center();
-                click(
-                    (pos.x * d as f32 / 96.) as i32,
-                    (pos.y * d as f32 / 96.) as i32,
-                );
-            };
-            click_rect(0);
-            (*raw).borrow_mut().started -= std::time::Duration::from_millis(300);
-            redraw();
-            click_rect(1);
-            assert!((*raw).borrow().ui.recording());
-            SendMessageW(hwnd, WM_KEYDOWN, VK_F8 as usize, 0);
-            SendMessageW(hwnd, WM_KEYUP, VK_F8 as usize, 0);
-            redraw();
-            assert_eq!((*raw).borrow().ui.draft.local_keys[0], "F8");
-            click(area.right - 56 * d / 96, area.bottom - 27 * d / 96);
+            let language = GetDlgItem(hwnd, LANG);
+            SendMessageW(language, CB_SETCURSEL, 1, 0);
+            SendMessageW(
+                hwnd,
+                WM_COMMAND,
+                LANG as usize | ((CBN_SELCHANGE as usize) << 16),
+                language as isize,
+            );
+            provider(4);
+            text(GetDlgItem(hwnd, URL), "https://example.org/v1");
+            text(GetDlgItem(hwnd, KEY), "temporary");
+            text(GetDlgItem(hwnd, URL), "https://example.net/v1");
+            assert_eq!(read(GetDlgItem(hwnd, KEY)), "");
+            provider(1);
+            assert_eq!(read(GetDlgItem(hwnd, KEY)), "second-test");
+            text(GetDlgItem(hwnd, MODEL), "test-model");
+            let edit = GetDlgItem(hwnd, KEY);
+            text(edit, "");
+            SetFocus(edit);
+            assert_eq!(GetFocus(), edit);
+            SendMessageW(edit, WM_CHAR, 'T' as usize, 0);
+            assert_eq!(read(edit), "T");
+            let color = shortcuts::BINDINGS
+                .iter()
+                .position(|b| b.id == "key_color")
+                .unwrap() as i32;
+            click(BIND + color);
+            assert!(key(VK_F8));
+            assert_eq!(read(GetDlgItem(hwnd, BIND + color)), "F8");
+            click(OK);
             assert_eq!(IsWindow(hwnd), 0);
             let reopened = open_window();
-            let raw = GetWindowLongPtrW(reopened, GWLP_USERDATA) as *const RefCell<Window>;
-            assert_eq!((*raw).borrow().ui.draft.language, Language::En);
-            assert_eq!(
-                (*raw).borrow().ui.draft.provider,
-                crate::provider::Provider::OpenAI
-            );
-            assert_eq!((*raw).borrow().ui.draft.model, "test-model");
+            assert_eq!(read(GetDlgItem(reopened, OK)), "Save");
+            assert_eq!(read(GetDlgItem(reopened, MODEL)), "test-model");
+            assert_eq!(read(GetDlgItem(reopened, BIND + color)), "F8");
+            assert_eq!(read(GetDlgItem(reopened, KEY)), "T");
             let saved = settings::read();
             assert_eq!(settings::lookup(&saved, "language"), "en");
             assert_eq!(settings::lookup(&saved, "key_color"), "F8");
-            assert_eq!((*raw).borrow().ui.draft.local_keys[0], "F8");
             assert_eq!(
                 shortcuts::resolve(VK_F8 as usize, shortcuts::HOVER),
                 Some(shortcuts::Action::Color)
@@ -949,7 +1408,9 @@ mod tests {
             shortcuts::initialize("");
             assert_eq!(settings::lookup(&saved, "api_key"), "legacy-test");
             assert_eq!(settings::lookup(&saved, "model"), "legacy-model");
-            assert_eq!(settings::lookup(&saved, "openai_api_key"), "T");
+            let stored = settings::lookup(&saved, "openai_api_key");
+            assert!(crate::secret::is_protected(stored));
+            assert_eq!(crate::secret::reveal(stored), "T");
             close();
             settings::set_language(Language::Zh);
             settings::TEST_PATH.with(|p| *p.borrow_mut() = None);

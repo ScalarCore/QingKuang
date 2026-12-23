@@ -127,6 +127,10 @@ impl Runtime {
                     (api.CreateSessionOptions)(out)
                 })?;
                 check(api, (api.SetIntraOpNumThreads)(options.ptr(), threads))?;
+                // The arena keeps every tensor buffer of the largest run while the
+                // engine stays warm: over 1 GB after a 4K recognition. Without it
+                // that memory is returned right away, for about 4% more time.
+                check(api, (api.DisableCpuMemArena)(options.ptr()))?;
                 check(
                     api,
                     (api.SetSessionGraphOptimizationLevel)(

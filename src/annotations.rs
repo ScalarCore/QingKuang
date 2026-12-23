@@ -15,7 +15,8 @@ const RECTANGLE: i32 = 1;
 const ELLIPSE: i32 = 2;
 const ARROW: i32 = 3;
 const PEN: i32 = 4;
-const MOSAIC: i32 = 5;
+pub(crate) const COVER: i32 = 5;
+pub(crate) const COVER_TILED: i32 = 13;
 const TEXT: i32 = 6;
 
 #[repr(C)]
@@ -118,7 +119,7 @@ fn hit(mark: &Mark, points: &[POINT], pt: POINT, tolerance: i32) -> bool {
     let r = area(a, b);
     let tolerance = tolerance + mark.stroke() / 2;
     match mark.tool {
-        MOSAIC => inside(r, pt),
+        COVER => inside(cover_bounds(a, b), pt),
         RECTANGLE => inside(expanded(r, tolerance), pt) && !inside(expanded(r, -tolerance), pt),
         ELLIPSE => {
             let rx = f64::from(r.right - r.left) * 0.5;
@@ -186,88 +187,146 @@ fn draw_arrow(graphics: *mut GpGraphics, a: PointF, b: PointF, color: u32, strok
     }
 }
 
-fn draw_mosaic(graphics: *mut GpGraphics, rect: RECT, draw: &Draw, draft: bool) {
-    let image = &draw.source;
-    if image.pixels.is_null() || image.w <= 0 || image.h <= 0 {
-        return;
-    }
-    let valid = RECT {
-        left: rect.left.max(0),
-        top: rect.top.max(0),
-        right: rect.right.min(image.w),
-        bottom: rect.bottom.min(image.h),
-    };
-    if valid.right <= valid.left || valid.bottom <= valid.top {
-        return;
-    }
-    let pixels =
-        unsafe { slice::from_raw_parts(image.pixels, image.w as usize * image.h as usize) };
-    const BLOCK: i32 = 14;
-    let mut smooth = SmoothingModeAntiAlias;
-    unsafe {
-        GdipGetSmoothingMode(graphics, &mut smooth);
-        GdipSetSmoothingMode(graphics, SmoothingModeNone);
-    }
-    let Some(brush) = gdi::solid(0xff000000) else {
-        unsafe {
-            GdipSetSmoothingMode(graphics, smooth);
-        }
-        return;
-    };
-    for by in valid.top / BLOCK..=(valid.bottom - 1) / BLOCK {
-        let (y0, y1) = (
-            valid.top.max(by * BLOCK),
-            valid.bottom.min((by + 1) * BLOCK),
-        );
-        for bx in valid.left / BLOCK..=(valid.right - 1) / BLOCK {
-            let (x0, x1) = (
-                valid.left.max(bx * BLOCK),
-                valid.right.min((bx + 1) * BLOCK),
-            );
-            let mut sums = [0u32; 3];
-            for y in y0..y1 {
-                let start = y as usize * image.w as usize;
-                for &pixel in &pixels[start + x0 as usize..start + x1 as usize] {
-                    let [b, g, r, _] = pixel.to_le_bytes();
-                    sums[0] += u32::from(r);
-                    sums[1] += u32::from(g);
-                    sums[2] += u32::from(b);
-                }
-            }
-            let count = ((x1 - x0) * (y1 - y0)) as u32;
-            let [r, g, b] = sums.map(|sum| sum / count);
-            unsafe {
-                GdipSetSolidFillColor(brush.ptr().cast(), 0xff000000 | r << 16 | g << 8 | b);
-                GdipFillRectangleI(
-                    graphics,
-                    brush.ptr(),
-                    x0 - draw.origin.x,
-                    y0 - draw.origin.y,
-                    x1 - x0,
-                    y1 - y0,
-                );
-            }
-        }
-    }
-    if draft {
-        if let Some(pen) = gdi::pen(0xdc1677ff, 1.0) {
-            unsafe {
-                GdipDrawRectangleI(
-                    graphics,
-                    pen.ptr(),
-                    valid.left - draw.origin.x,
-                    valid.top - draw.origin.y,
-                    (valid.right - valid.left - 1).max(1),
-                    (valid.bottom - valid.top - 1).max(1),
-                );
-            }
-        }
-    }
-    unsafe {
-        GdipSetSmoothingMode(graphics, smooth);
+// Windows pointer coordinates are inclusive. Make the last touched pixel part
+// of the cover, even for a single click, a narrow drag or reversed endpoints.
+fn cover_bounds(a: POINT, b: POINT) -> RECT {
+    let mut r = area(a, b);
+    r.right = r.right.saturating_add(1);
+    r.bottom = r.bottom.saturating_add(1);
+    r
+}
+
+fn clip_to(r: RECT, box_: RECT) -> RECT {
+    RECT {
+        left: r.left.max(box_.left),
+        top: r.top.max(box_.top),
+        right: r.right.min(box_.right),
+        bottom: r.bottom.min(box_.bottom),
     }
 }
 
+const CELL: i32 = 14;
+
+/// Main color of the mosaic cell holding `at`. Similar shades are grouped, so
+/// a stray text or edge pixel under the pointer does not decide the color.
+pub(crate) fn cell_color(pixels: &[u32], w: i32, h: i32, at: POINT) -> Option<u32> {
+    if at.x < 0 || at.y < 0 || at.x >= w || at.y >= h {
+        return None;
+    }
+    let (left, top) = (at.x - at.x % CELL, at.y - at.y % CELL);
+    let mut groups = std::collections::BTreeMap::<u32, [u32; 4]>::new();
+    for y in top..(top + CELL).min(h) {
+        for x in left..(left + CELL).min(w) {
+            let [b, g, r, _] = pixels.get((y * w + x) as usize)?.to_le_bytes();
+            let key = u32::from_le_bytes([b >> 4, g >> 4, r >> 4, 0]);
+            let sum = groups.entry(key).or_default();
+            sum[0] += u32::from(b);
+            sum[1] += u32::from(g);
+            sum[2] += u32::from(r);
+            sum[3] += 1;
+        }
+    }
+    let [b, g, r, n] = groups.into_values().max_by_key(|sum| sum[3])?;
+    let mean = |v: u32| ((v + n / 2) / n) as u8;
+    Some(u32::from_le_bytes([mean(b), mean(g), mean(r), 255]))
+}
+
+fn cover_cells(r: RECT, base: u32, tiled: bool, mut paint: impl FnMut(RECT, u32)) {
+    if empty_bounds(r) {
+        return;
+    }
+    if !tiled {
+        paint(r, base);
+        return;
+    }
+    // Decorative blocks depend only on the chosen base color and grid position,
+    // never on the pixels underneath the mask.
+    let [b, g, red, _] = base.to_le_bytes();
+    let mut y = r.top;
+    while y < r.bottom {
+        let cy = y.div_euclid(CELL);
+        let bottom = y.saturating_add(CELL - y.rem_euclid(CELL)).min(r.bottom);
+        let mut x = r.left;
+        while x < r.right {
+            let cx = x.div_euclid(CELL);
+            let right = x.saturating_add(CELL - x.rem_euclid(CELL)).min(r.right);
+            let shift = [-18i16, 9, -7, 17, 0, 13, -12]
+                [(cx + 3 * cy + (cx ^ cy).rem_euclid(5)).rem_euclid(7) as usize];
+            let shade = |v: u8| (i16::from(v) + shift).clamp(0, 255) as u8;
+            paint(
+                RECT {
+                    left: x,
+                    top: y,
+                    right,
+                    bottom,
+                },
+                u32::from_le_bytes([shade(b), shade(g), shade(red), 255]),
+            );
+            x = right;
+        }
+        y = bottom;
+    }
+}
+
+fn cover_coverage(mark: &Mark, clip: RECT, paint: impl FnMut(RECT, u32)) {
+    if empty_bounds(clip) {
+        return;
+    }
+    let points = unsafe { mark.points() };
+    let (Some(&a), Some(&b)) = (points.first(), points.last()) else {
+        return;
+    };
+    let rgb = mark.rgb().0;
+    cover_cells(
+        clip_to(cover_bounds(a, b), clip),
+        rgb,
+        mark.size == COVER_TILED,
+        paint,
+    );
+}
+
+fn draw_cover(graphics: *mut GpGraphics, mark: &Mark, draw: &Draw) {
+    let canvas = RECT {
+        left: 0,
+        top: 0,
+        right: draw.source.w,
+        bottom: draw.source.h,
+    };
+    let mut r = canvas;
+    if draw.zoom == 1. && draw.origin.x == 0 && draw.origin.y == 0 {
+        if let Some(clip) = unsafe { draw.clip.as_ref() } {
+            r = clip_to(r, *clip);
+        }
+    }
+    if empty_bounds(r) {
+        return;
+    }
+    let Some(brush) = gdi::solid(mark.rgb().0) else {
+        return;
+    };
+    unsafe {
+        let (mut smooth, mut offset) = (SmoothingModeAntiAlias, PixelOffsetModeHighQuality);
+        GdipGetSmoothingMode(graphics, &mut smooth);
+        GdipGetPixelOffsetMode(graphics, &mut offset);
+        GdipSetSmoothingMode(graphics, SmoothingModeNone);
+        GdipSetPixelOffsetMode(graphics, PixelOffsetModeNone);
+        cover_coverage(mark, r, |r, shade| {
+            if mark.size == COVER_TILED {
+                GdipSetSolidFillColor(brush.ptr().cast(), shade);
+            }
+            GdipFillRectangleI(
+                graphics,
+                brush.ptr(),
+                r.left - draw.origin.x,
+                r.top - draw.origin.y,
+                r.right - r.left,
+                r.bottom - r.top,
+            );
+        });
+        GdipSetPixelOffsetMode(graphics, offset);
+        GdipSetSmoothingMode(graphics, smooth);
+    }
+}
 fn draw_text(graphics: *mut GpGraphics, mark: &Mark, origin: POINT) -> Option<()> {
     let text = unsafe { mark.text.read() };
     let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
@@ -313,7 +372,7 @@ fn draw_text(graphics: *mut GpGraphics, mark: &Mark, origin: POINT) -> Option<()
     Some(())
 }
 
-fn paint(graphics: *mut GpGraphics, mark: &Mark, draw: &Draw, draft: bool) {
+fn paint(graphics: *mut GpGraphics, mark: &Mark, draw: &Draw) {
     if mark.tool == TEXT {
         draw_text(graphics, mark, draw.origin);
         return;
@@ -322,10 +381,8 @@ fn paint(graphics: *mut GpGraphics, mark: &Mark, draw: &Draw, draft: bool) {
     let Some(&first) = points.first() else { return };
     let last = *points.last().unwrap();
     let r = area(first, last);
-    if mark.tool == MOSAIC {
-        if points.len() > 1 {
-            draw_mosaic(graphics, r, draw, draft);
-        }
+    if mark.tool == COVER {
+        draw_cover(graphics, mark, draw);
         return;
     }
     let point = |p: POINT| at((p.x - draw.origin.x) as f32, (p.y - draw.origin.y) as f32);
@@ -423,7 +480,7 @@ unsafe fn paint_graphics(
         }
         draw_all(g);
         if let Some(draft) = draft.as_ref() {
-            paint(g, draft, draw, draw.preview);
+            paint(g, draft, draw);
         }
     }
 }
@@ -438,7 +495,7 @@ unsafe extern "C" fn qk_paint_marks(
     paint_pass(draw, draft, |g| {
         if count != 0 {
             for mark in slice::from_raw_parts(marks, count) {
-                paint(g, mark, draw, false);
+                paint(g, mark, draw);
             }
         }
     });
@@ -473,7 +530,7 @@ pub(crate) unsafe extern "C" fn qk_mark_handles(mark: &Mark, output: *mut POINT)
             }
             2
         }
-        RECTANGLE | ELLIPSE | MOSAIC => {
+        RECTANGLE | ELLIPSE | COVER => {
             let positions = handles(area(endpoints[0], endpoints[1]));
             unsafe {
                 ptr::copy_nonoverlapping(positions.as_ptr(), output, positions.len());
@@ -648,7 +705,7 @@ pub(crate) extern "C" fn qk_text_scale(
 #[no_mangle]
 extern "C" fn qk_annotated_draft_result(tool: i32, count: usize) -> i32 {
     if tool == PEN || count > 1 {
-        if matches!(tool, RECTANGLE | ELLIPSE | ARROW | MOSAIC) {
+        if matches!(tool, RECTANGLE | ELLIPSE | ARROW | COVER) {
             2
         } else {
             1
@@ -803,7 +860,7 @@ pub(crate) unsafe extern "C" fn qk_mark_store_paint(store: &MarkStore, draw: &Dr
 
     paint_pass(draw, draft, |g| {
         for mark in &store.0 {
-            paint(g, &mark.view(), draw, false);
+            paint(g, &mark.view(), draw);
         }
     });
 }
@@ -827,7 +884,7 @@ pub(crate) unsafe fn paint_live_marks(
         view.as_ref().map_or(ptr::null(), ptr::from_ref),
         |g| {
             for mark in &store.0 {
-                paint(g, &mark.view(), draw, false);
+                paint(g, &mark.view(), draw);
             }
         },
     );
@@ -838,7 +895,7 @@ fn draft_padding(tool: i32, size: i32) -> i32 {
     let stroke = [2, 4, 7][size.clamp(0, 2) as usize];
     match tool {
         ARROW => stroke * 6 + 24,
-        MOSAIC => 26,
+        COVER => 26,
         _ => stroke + 8,
     }
 }
@@ -1037,6 +1094,37 @@ pub(crate) extern "C" fn qk_mark_edit_end(store: &mut MarkStore) -> bool {
     store.2.take().is_some_and(|edit| edit.moved)
 }
 
+impl MarkStore {
+    pub(crate) fn has_redaction(&self) -> bool {
+        self.0
+            .iter()
+            .chain(self.1.iter())
+            .any(|m| m.tool == COVER && !m.points.is_empty())
+    }
+
+    /// Burn masks into the destination DIB before any fallible graphics pass. This also
+    /// prevents blended annotation edges from sampling concealed pixels. Never touch the
+    /// editor snapshot: undo stays local, not a hidden layer in an exported image.
+    fn seal(&self, pixels: &mut [u32], region: RECT) {
+        let stride = (region.right - region.left) as usize;
+        for m in self
+            .0
+            .iter()
+            .chain(self.1.iter())
+            .filter(|m| m.tool == COVER)
+        {
+            cover_coverage(&m.view(), region, |r, paint| {
+                let left = (r.left - region.left) as usize;
+                let right = (r.right - region.left) as usize;
+                for y in r.top..r.bottom {
+                    let start = (y - region.top) as usize * stride;
+                    pixels[start + left..start + right].fill(paint);
+                }
+            });
+        }
+    }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn qk_mark_store_crop(
     store: &MarkStore,
@@ -1072,7 +1160,19 @@ pub(crate) unsafe extern "C" fn qk_mark_store_crop(
         }
     };
     opaque();
-    if !store.0.is_empty() {
+    if store.has_redaction() {
+        store.seal(
+            slice::from_raw_parts_mut(pixels, w as usize * h as usize),
+            region,
+        );
+    }
+    // For masks alone seal() is already final; do not re-issue thousands of GDI calls.
+    if store
+        .0
+        .iter()
+        .chain(store.1.iter())
+        .any(|mark| mark.tool != COVER)
+    {
         let draw = Draw {
             dc: destination,
             source,
@@ -1085,7 +1185,7 @@ pub(crate) unsafe extern "C" fn qk_mark_store_crop(
             zoom: 1.,
             preview: false,
         };
-        qk_mark_store_paint(store, &draw, false);
+        qk_mark_store_paint(store, &draw, true);
         GdiFlush();
         opaque();
     }

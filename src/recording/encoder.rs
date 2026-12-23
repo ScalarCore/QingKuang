@@ -251,6 +251,59 @@ pub(super) unsafe fn verify_audio(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(super) unsafe fn verify_muted_sections(path: &Path) -> Result<()> {
+    let _mf = Runtime::new()?;
+    let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let reader = MFCreateSourceReaderFromURL(windows::core::PCWSTR(name.as_ptr()), None)?;
+    let index = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+    let mt = MFCreateMediaType()?;
+    mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+    mt.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+    reader.SetCurrentMediaType(index, None, &mt)?;
+    let mut counts = [0; 3];
+    let mut loud = [0; 3];
+    for _ in 0..150 {
+        let (mut sample, mut flags, mut time) = (None, 0, 0);
+        reader.ReadSample(
+            index,
+            0,
+            None,
+            Some(&mut flags),
+            Some(&mut time),
+            Some(&mut sample),
+        )?;
+        if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+            break;
+        }
+        let Some(sample) = sample else {
+            continue;
+        };
+        let section = match time / 10_000 {
+            100..=320 => 0,
+            650..=900 => 1,
+            1200..=1450 => 2,
+            _ => continue,
+        };
+        let buf = sample.ConvertToContiguousBuffer()?;
+        let (mut p, mut len) = (ptr::null_mut(), 0);
+        buf.Lock(&mut p, None, Some(&mut len))?;
+        let bytes = std::slice::from_raw_parts(p, len as usize);
+        counts[section] += len as usize / 2;
+        loud[section] += bytes
+            .chunks_exact(2)
+            .filter(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 1000)
+            .count();
+        buf.Unlock()?;
+    }
+    assert!(
+        counts.iter().all(|&n| n > 4000),
+        "missing audio sections: {counts:?}"
+    );
+    assert!(loud[0] > 4000 && loud[1] == 0 && loud[2] > 4000, "{loud:?}");
+    Ok(())
+}
+
+#[cfg(test)]
 pub(super) unsafe fn verify(path: &Path) -> Result<()> {
     let _mf = Runtime::new()?;
     let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();

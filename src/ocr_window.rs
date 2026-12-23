@@ -10,7 +10,7 @@ use std::{
 use windows_sys::{
     core::w,
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, SIZE, WPARAM},
         Graphics::{Gdi::*, GdiPlus::*},
         UI::{
             Controls::*,
@@ -59,6 +59,7 @@ pub(crate) struct Payload {
     pub lines: *const Line,
     pub line_count: usize,
     pub text: [Wide; 2],
+    pub summary: Wide,
 }
 pub(crate) type Receive = extern "C" fn(*mut c_void, *const Payload);
 
@@ -86,6 +87,7 @@ struct ResultText {
     original_words: Vec<Word>,
     lines: Vec<Line>,
     original: [Vec<u16>; 2],
+    summary: String,
 }
 extern "C" fn receive(ctx: *mut c_void, payload: *const Payload) {
     unsafe {
@@ -107,6 +109,7 @@ extern "C" fn receive(ctx: *mut c_void, payload: *const Payload) {
             words: copy,
             lines,
             original: std::array::from_fn(|i| data.text[i].read().to_vec()),
+            summary: String::from_utf16_lossy(data.summary.read()),
         });
     }
 }
@@ -196,6 +199,8 @@ struct Dialog {
     down: POINT,
     down_time: u32,
     down_line: Option<usize>,
+    /// Width of the recognized table in the text box, zero without one.
+    table: i32,
 }
 impl Drop for Dialog {
     fn drop(&mut self) {
@@ -269,7 +274,10 @@ fn layout(hwnd: HWND, d: &mut Dialog) {
         let sc = |n| scale(n, dpi);
         let (w, h) = (width(r), height(r));
         let margin = sc(14);
-        let right = (w * 38 / 100).clamp(sc(300), sc(480));
+        let mut right = (w * 38 / 100).clamp(sc(300), sc(480));
+        if d.table != 0 {
+            right = right.max(text_side(d.table, dpi).min(w * 65 / 100));
+        }
         d.view.pane = rect(0, 0, (w - right).max(1), h);
         let x = d.view.pane.right + margin;
         let rw = (right - margin * 2).max(1);
@@ -326,10 +334,7 @@ fn selected(word: &Word, mode: usize, selection: (usize, usize)) -> bool {
     }
 }
 
-fn sync(hwnd: HWND, d: &mut Dialog, reveal: bool) {
-    if !ready(d) {
-        return;
-    }
+fn edit_selection(hwnd: HWND) -> (usize, usize) {
     let (mut a, mut b) = (0u32, 0u32);
     unsafe {
         SendMessageW(
@@ -339,7 +344,14 @@ fn sync(hwnd: HWND, d: &mut Dialog, reveal: bool) {
             (&mut b as *mut u32) as isize,
         );
     }
-    let selection = (a as usize, b as usize);
+    (a as usize, b as usize)
+}
+
+fn sync(hwnd: HWND, d: &mut Dialog, reveal: bool) {
+    if !ready(d) {
+        return;
+    }
+    let selection = edit_selection(hwnd);
     if selection == d.selection {
         return;
     }
@@ -583,6 +595,103 @@ fn pane(hwnd: HWND, d: &mut Dialog, target: HDC) {
     }
 }
 
+/// Gives every table column the width of its longest cell. Returns the width of the table.
+unsafe fn align_tabs(edit: HWND, text: &[u16]) -> i32 {
+    let cells = |line: &[u16]| line.iter().filter(|&&c| c == 9).count();
+    let lines: Vec<_> = text
+        .split(|&c| c == 10)
+        .map(|line| line.strip_suffix(&[13]).unwrap_or(line))
+        .collect();
+    // Two rows with as many tabs as their neighbour are a table; other lines may be wider.
+    let rows: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|&(i, line)| {
+            let own = cells(line);
+            let same = |i: Option<usize>| {
+                i.and_then(|i| lines.get(i))
+                    .is_some_and(|other| cells(other).abs_diff(own) <= 1 && cells(other) != 0)
+            };
+            own != 0 && (same(i.checked_sub(1)) || same(Some(i + 1)))
+        })
+        .map(|(_, line)| *line)
+        .collect();
+    if rows.is_empty() {
+        return 0;
+    }
+    let dc = GetDC(edit);
+    let font = SelectObject(dc, SendMessageW(edit, WM_GETFONT, 0, 0) as _);
+    let measure = |text: &[u16]| {
+        let mut size: SIZE = zeroed();
+        GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
+        size.cx
+    };
+    // Tab stops count quarters of the average letter width.
+    let alphabet: Vec<_> = (65..91).chain(97..123).collect();
+    let unit = (f64::from(measure(&alphabet)) / 52.0 / 4.0).max(0.1);
+    let mut widths: Vec<i32> = Vec::new();
+    for line in rows {
+        for (i, cell) in line.split(|&c| c == 9).enumerate() {
+            if widths.len() <= i {
+                widths.push(0);
+            }
+            widths[i] = widths[i].max(measure(cell));
+        }
+    }
+    SelectObject(dc, font);
+    ReleaseDC(edit, dc);
+    let mut position = 0.0;
+    let stops: Vec<u32> = widths
+        .iter()
+        .map(|&width| {
+            position += f64::from(width) / unit + 8.0;
+            position as u32
+        })
+        .collect();
+    SendMessageW(edit, EM_SETTABSTOPS, stops.len(), stops.as_ptr() as isize);
+    (position * unit) as i32
+}
+
+/// Makes room for a table next to the picture, first in the window and then on the screen.
+unsafe fn make_room(hwnd: HWND, d: &mut Dialog) {
+    if d.table == 0 || IsZoomed(hwnd) != 0 {
+        return;
+    }
+    let mut client: RECT = zeroed();
+    GetClientRect(hwnd, &mut client);
+    let missing = text_side(d.table, GetDpiForWindow(hwnd)) - width(client) * 65 / 100;
+    let mut monitor: MONITORINFO = zeroed();
+    monitor.cbSize = size_of::<MONITORINFO>() as u32;
+    let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if missing > 0 && GetMonitorInfoW(screen, &mut monitor) != 0 {
+        let mut r: RECT = zeroed();
+        GetWindowRect(hwnd, &mut r);
+        let work = monitor.rcWork;
+        let w = (width(r) + missing * 100 / 65)
+            .min(width(work) * 9 / 10)
+            .max(width(r));
+        let x = (r.left - (w - width(r)) / 2)
+            .min(work.right - w)
+            .max(work.left);
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            x,
+            r.top,
+            w,
+            height(r),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    layout(hwnd, d);
+}
+
+/// Width of the text half that shows a table without wrapping its rows.
+fn text_side(table: i32, dpi: u32) -> i32 {
+    // Margins of the window and of the text box, and the scroll bar.
+    table + scale(28 + 16 + 20, dpi)
+}
+
 fn set_text(hwnd: HWND, d: &mut Dialog) {
     let Some(result) = d.result.as_mut() else {
         return;
@@ -592,6 +701,7 @@ fn set_text(hwnd: HWND, d: &mut Dialog) {
     d.text.clone_from(&result.original[d.mode]);
     let units: Vec<_> = d.text.iter().copied().chain([0]).collect();
     unsafe {
+        d.table = align_tabs(edit(hwnd), &d.text);
         SetWindowTextW(edit(hwnd), units.as_ptr());
     }
     d.edited = false;
@@ -607,6 +717,31 @@ fn read_edit(hwnd: HWND) -> Vec<u16> {
         let copied = GetWindowTextW(control, text.as_mut_ptr(), length + 1);
         text.truncate(copied as usize);
         text
+    }
+}
+
+// Both the editor's selection offsets and CF_UNICODETEXT use UTF-16 units.
+// Read the live control: the preview highlight is refreshed on a timer.
+fn copy_shortcut(hwnd: HWND, publish: fn(HWND, &[u16]) -> bool) {
+    let text = read_edit(hwnd);
+    let (a, b) = edit_selection(hwnd);
+    let content = if a == b {
+        Some(text.as_slice())
+    } else {
+        text.get(a..b)
+    };
+    match content {
+        Some([]) => status(
+            hwnd,
+            crate::settings::tr("没有可复制的文字", "No text to copy"),
+        ),
+        Some(s) if publish(hwnd, s) => unsafe {
+            DestroyWindow(hwnd);
+        },
+        _ => status(
+            hwnd,
+            crate::settings::tr("复制失败，请重试。", "Copy failed. Try again."),
+        ),
     }
 }
 
@@ -629,7 +764,8 @@ fn poll(hwnd: HWND, d: &mut Dialog) -> bool {
         );
         return true;
     };
-    let (state, count, model) = (result.state, result.lines.len(), result.model);
+    let (state, model) = (result.state, result.model);
+    let summary = result.summary.clone();
     d.result = Some(result);
     match state {
         1 => status(
@@ -643,13 +779,13 @@ fn poll(hwnd: HWND, d: &mut Dialog) -> bool {
         3 => unsafe {
             SendMessageW(edit(hwnd), EM_SETREADONLY, 0, 0);
             set_text(hwnd, d);
+            make_room(hwnd, d);
             EnableWindow(GetDlgItem(hwnd, COPY), 1);
             EnableWindow(GetDlgItem(hwnd, KEEP), 1);
             status(
                 hwnd,
                 &format!(
-                    "{}: {count}{}",
-                    crate::settings::tr("识别行数", "Lines"),
+                    "{summary}{}",
                     if model {
                         ""
                     } else {
@@ -1015,6 +1151,7 @@ pub(crate) unsafe extern "C" fn qk_open_ocr_window(
             down: POINT { x: 0, y: 0 },
             down_time: 0,
             down_line: None,
+            table: 0,
         }));
         let template = Template {
             dialog: DLGTEMPLATE {
@@ -1046,6 +1183,10 @@ pub(crate) unsafe extern "C" fn qk_open_ocr_window(
         );
         if hwnd.is_null() {
             return false;
+        }
+        // The application icon for the title bar and taskbar (big and small).
+        for size in [0, 1] {
+            SendMessageW(hwnd, WM_SETICON, size, LoadIconW(instance, 1 as _) as isize);
         }
         SetWindowTextW(
             hwnd,
@@ -1229,6 +1370,10 @@ pub(crate) extern "C" fn qk_close_ocr_window() {
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn qk_handle_ocr_message(msg: &MSG) -> bool {
+    handle_ocr_message(msg, export::copy_text)
+}
+
+unsafe fn handle_ocr_message(msg: &MSG, publish: fn(HWND, &[u16]) -> bool) -> bool {
     let hwnd = WINDOW.get();
     if hwnd.is_null() {
         return false;
@@ -1249,17 +1394,31 @@ pub(crate) unsafe extern "C" fn qk_handle_ocr_message(msg: &MSG) -> bool {
                 }
             }
             if msg.message == WM_KEYDOWN
-                && msg.wParam == b'A' as usize
+                && matches!(msg.wParam, 0x41 | 0x43) // A or C
                 && GetKeyState(VK_CONTROL as i32) < 0
-                && msg.hwnd == edit(hwnd)
+                && GetKeyState(VK_SHIFT as i32) >= 0
+                && GetKeyState(VK_MENU as i32) >= 0
             {
-                SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+                // The existing Copy all control is enabled only after OCR succeeds.
+                // Consume these keys during recognition; never copy the placeholder.
+                if IsWindowEnabled(GetDlgItem(hwnd, COPY)) != 0 {
+                    if msg.wParam == b'A' as usize {
+                        SetFocus(edit(hwnd));
+                        SendMessageW(edit(hwnd), EM_SETSEL, 0, -1);
+                    } else {
+                        copy_shortcut(hwnd, publish);
+                    }
+                }
                 return true;
             }
         }
         IsDialogMessageW(hwnd, msg) != 0
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/rust/ocr_shortcut.rs"]
+mod shortcut_tests;
 
 #[cfg(test)]
 mod tests {

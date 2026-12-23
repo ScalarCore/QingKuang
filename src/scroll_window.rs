@@ -390,6 +390,7 @@ impl Session {
                     self.hover,
                     0,
                     true,
+                    0,
                     self.dpi,
                 );
             }

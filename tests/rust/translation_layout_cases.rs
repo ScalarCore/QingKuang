@@ -41,6 +41,7 @@ fn ink_and_ring_have_original_background_and_stroke_extents() {
         pixels: &pixels,
         w: 20,
         h: 24,
+        path: Curve::default(),
     };
     let bounds = RECT {
         left: 6,
@@ -48,10 +49,10 @@ fn ink_and_ring_have_original_background_and_stroke_extents() {
         right: 15,
         bottom: 18,
     };
-    let bg = image.ring(bounds);
-    assert_eq!(bg, [244; 3]);
+    let (bg, flat) = image.ring(bounds);
+    assert_eq!((bg, flat), ([244; 3], true));
     let ink = image.ink(bounds, bg);
-    assert_eq!((ink.ink, ink.top, ink.left, ink.height), ([17; 3], 9, 8, 6));
+    assert_eq!((ink.ink, ink.top, ink.height), ([17; 3], 9, 6));
     assert!((ink.weight - 4.0 / 6.0).abs() < 0.0001);
 }
 
@@ -93,6 +94,7 @@ fn translating_one_table_cell_preserves_the_other_cells_pixels() {
                 pixels: &pixels,
                 w,
                 h,
+                path: Curve::default(),
             };
             let (first, second, original, translated) =
                 (u("Name"), u("123"), u("Name\t123"), u("Label\t123"));
@@ -100,32 +102,27 @@ fn translating_one_table_cell_preserves_the_other_cells_pixels() {
                 Word {
                     rect: a,
                     text: &first,
-                    gap: false,
+                    tabs: 0,
+                    doubtful: false,
                 },
                 Word {
                     rect: b,
                     text: &second,
-                    gap: true,
+                    tabs: 1,
+                    doubtful: false,
                 },
             ];
             let lines = [Line {
-                rect: RECT {
-                    right: b.right,
-                    ..a
-                },
                 words: &words,
                 right: b.right,
+                table: 1,
             }];
             let group = Group {
                 lines: &lines,
                 original: &original,
                 translation: &translated,
-                word_height: 20,
             };
-            {
-                let painter = Painter::new(frame.dc, true).expect("Native text painter");
-                render(&image, &painter, &[group]);
-            }
+            render(&image, &mut frame, true, &[group]);
             GdiFlush();
             let output = frame.pixels_mut();
             let mut changed = false;

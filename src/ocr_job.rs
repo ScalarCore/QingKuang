@@ -1,8 +1,9 @@
 use crate::{
+    curve::Curve,
     ffi::Wide,
     ocr_text, ocr_window as window,
     ppocr::{self, Char},
-    windows_ocr,
+    structure, windows_ocr,
 };
 use std::{
     ffi::c_void,
@@ -40,10 +41,16 @@ impl Image {
     }
 }
 
+/// Below this score the text of handwriting and blurred photos is mostly wrong.
+const DOUBT: f32 = 0.8;
+
 #[derive(Default)]
 pub(crate) struct Recognition {
     pub words: Vec<Word>,
     pub lines: Vec<ocr_text::Line>,
+    /// Path of the lines in the picture. All rectangles are already level.
+    pub path: Curve,
+    width: i32,
     state: i32,
     model: bool,
 }
@@ -54,7 +61,10 @@ pub(crate) struct Word {
     pub bounds: RECT,
     pub line: i32,
     pub space: bool,
-    pub gap: bool,
+    /// Columns to skip before this word.
+    pub tabs: u8,
+    /// The model was hardly able to read this line.
+    pub doubtful: bool,
 }
 impl Default for Word {
     fn default() -> Self {
@@ -68,29 +78,60 @@ impl Default for Word {
             },
             line: 0,
             space: false,
-            gap: false,
+            tabs: 0,
+            doubtful: false,
         }
     }
 }
 impl Recognition {
     fn normalize(&mut self) {
-        let (lines, positions) = ocr_text::layout(&self.lines);
-        let mut source = std::mem::take(&mut self.words);
-        self.words = positions
-            .into_iter()
-            .map(|placement| {
-                let mut word = std::mem::take(&mut source[placement.index]);
-                word.line = placement.line;
-                if placement.force_space {
-                    word.space = true;
-                    word.gap = placement.gap;
-                }
-                word
+        let items: Vec<_> = self
+            .words
+            .iter()
+            .map(|word| structure::Item {
+                rect: word.bounds,
+                size: word
+                    .text
+                    .iter()
+                    .map(|&c| {
+                        if crate::translation_layout::cjk(c) {
+                            2
+                        } else {
+                            1
+                        }
+                    })
+                    .sum(),
+                hard: word.tabs != 0,
+                marker: ocr_text::is_marker(&word.text),
             })
             .collect();
-        self.lines = lines;
+        let lines: Vec<_> = self
+            .lines
+            .iter()
+            .map(|line| (line.bounds, line.first as usize..line.end as usize))
+            .collect();
+        let firsts: Vec<_> = self.lines.iter().map(|line| line.first as usize).collect();
+        let mut source = std::mem::take(&mut self.words);
+        self.lines.clear();
+        for row in structure::arrange(&lines, &items) {
+            let first = self.words.len() as i32;
+            for (i, place) in row.places.into_iter().enumerate() {
+                let mut word = std::mem::take(&mut source[place.index]);
+                word.line = self.lines.len() as i32;
+                word.space |= i != 0 && firsts.contains(&place.index);
+                word.tabs = place.tabs;
+                self.words.push(word);
+            }
+            self.lines.push(ocr_text::Line {
+                first,
+                end: self.words.len() as i32,
+                bounds: row.bounds,
+                table: row.table,
+                marked: row.marked,
+            });
+        }
     }
-    fn model_record(&mut self, bounds: RECT, chars: &[Char]) {
+    fn model_record(&mut self, bounds: RECT, chars: &[Char], score: f32) {
         let first = self.words.len();
         let line = self.lines.len() as i32;
         let (mut space, mut gap) = (false, false);
@@ -125,7 +166,8 @@ impl Recognition {
                     bounds: unit.bounds,
                     line,
                     space,
-                    gap: gap && !start,
+                    tabs: gap.into(),
+                    doubtful: score < DOUBT,
                 });
             }
             let word = self.words.last_mut().expect("word allocated before use");
@@ -138,6 +180,8 @@ impl Recognition {
                 first: first as i32,
                 end: self.words.len() as i32,
                 bounds,
+                table: 0,
+                marked: false,
             });
         }
     }
@@ -151,7 +195,7 @@ impl Recognition {
             .map(|word| ocr_text::Word {
                 bounds: word.bounds,
                 text: Wide::borrowed(&word.text),
-                gap: word.gap,
+                tabs: word.tabs,
                 space: word.space,
             })
             .collect();
@@ -179,12 +223,14 @@ extern "C" fn model_output(
     bounds: RECT,
     chars: *const Char,
     count: usize,
-    _score: f32,
+    score: f32,
+    path: Curve,
 ) -> bool {
     if count > 0 {
         unsafe {
-            (&mut *context.cast::<Recognition>())
-                .model_record(bounds, slice::from_raw_parts(chars, count));
+            let out = &mut *context.cast::<Recognition>();
+            out.path = path;
+            out.model_record(bounds, slice::from_raw_parts(chars, count), score);
         }
     }
     true
@@ -206,6 +252,8 @@ extern "C" fn native_word(
             first: index,
             end: index,
             bounds,
+            table: 0,
+            marked: false,
         });
     }
     let line = out.lines.len() as i32 - 1;
@@ -223,7 +271,8 @@ extern "C" fn native_word(
         bounds,
         line,
         space: !start,
-        gap: false,
+        tabs: 0,
+        doubtful: false,
     });
     true
 }
@@ -245,6 +294,7 @@ pub(crate) fn model(image: &Image, canceled: &AtomicBool) -> Result<Recognition,
         return Err(code);
     }
     out.model = true;
+    out.width = image.w;
     out.state = if out.words.is_empty() { 2 } else { 3 };
     out.normalize();
     Ok(out)
@@ -277,12 +327,53 @@ struct Job {
     canceled: AtomicBool,
     done: Mutex<Option<Recognition>>,
 }
+/// What the text looks like, for the status line of the window.
+fn describe(result: &Recognition, text: &[u16], breaks: &[u8]) -> String {
+    let tr = crate::settings::tr;
+    let mut parts = Vec::new();
+    let tables = result.lines.iter().map(|l| l.table).max().unwrap_or(0);
+    for table in 1..=tables {
+        let rows = result.lines.iter().filter(|l| l.table == table);
+        let columns = rows.clone().map(|l| {
+            let words = &result.words[l.first as usize..l.end as usize];
+            words.iter().map(|w| usize::from(w.tabs)).sum::<usize>() + 1
+        });
+        parts.push(format!(
+            "{} {}×{}",
+            tr("表格", "Table"),
+            rows.clone().count(),
+            columns.max().unwrap_or(0)
+        ));
+    }
+    let paragraphs = result
+        .lines
+        .iter()
+        .zip(breaks)
+        .filter(|(line, &start)| line.table == 0 && start != 0)
+        .count();
+    if paragraphs != 0 && !text.is_empty() {
+        parts.push(format!("{} {paragraphs}", tr("段落", "Paragraphs")));
+    }
+    parts.join(tr("，", ", "))
+}
+
 extern "C" fn poll(job: *mut c_void, target: *mut c_void, receive: window::Receive) -> bool {
     let job = unsafe { &*job.cast::<Job>() };
     let Some(result) = job.done.lock().unwrap().take() else {
         return false;
     };
-    let (text, range, _, _) = result.assemble(false);
+    let (text, range, _, breaks) = result.assemble(false);
+    let summary: Vec<_> = describe(&result, &text, &breaks).encode_utf16().collect();
+    let middle = result.width as f64 / 2.0;
+    let tilted = |r: RECT| {
+        let x = f64::from(r.left + r.right) / 2.0;
+        let rise = result.path.rise(middle, x).round() as i32;
+        RECT {
+            top: r.top + rise,
+            bottom: r.bottom + rise,
+            ..r
+        }
+    };
     let (exact, exact_range, _, _) = result.assemble(true);
     let words: Vec<_> = result
         .words
@@ -290,7 +381,7 @@ extern "C" fn poll(job: *mut c_void, target: *mut c_void, receive: window::Recei
         .zip(range)
         .zip(exact_range)
         .map(|((word, a), b)| window::Word {
-            box_: word.bounds,
+            box_: tilted(word.bounds),
             line: word.line,
             start: [a.start, b.start],
             end: [a.end, b.end],
@@ -302,7 +393,7 @@ extern "C" fn poll(job: *mut c_void, target: *mut c_void, receive: window::Recei
         .map(|line| window::Line {
             first: line.first,
             end: line.end,
-            box_: line.bounds,
+            box_: tilted(line.bounds),
         })
         .collect();
     let payload = window::Payload {
@@ -313,6 +404,7 @@ extern "C" fn poll(job: *mut c_void, target: *mut c_void, receive: window::Recei
         lines: lines.as_ptr(),
         line_count: lines.len(),
         text: [Wide::borrowed(&text), Wide::borrowed(&exact)],
+        summary: Wide::borrowed(&summary),
     };
     receive(target, &payload);
     true

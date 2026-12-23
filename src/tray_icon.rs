@@ -5,41 +5,39 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
+/// The application logo: a rounded frame with a tail, reading as "Q" for Qing.
+/// assets/qingkuang.ico uses the same proportions.
 fn glyph(bitmap: &Bitmap) -> Option<()> {
     let canvas = gdi::canvas(bitmap.dc)?;
     let g = canvas.ptr();
     let s = bitmap.w as f32;
-    let shape = gdi::rounded(gdi::rect(1., 1., s - 2., s - 2.), s * 0.24)?;
+    let tile = gdi::rounded(gdi::rect(s * 0.03, s * 0.03, s * 0.94, s * 0.94), s * 0.23)?;
     let gradient = gdi::Owned::make(GdipDeleteBrush, |out| unsafe {
         GdipCreateLineBrush(
             &PointF { X: 0., Y: 0. },
             &PointF { X: s, Y: s },
-            0xff16_77ff,
-            0xff0e_a5e9,
+            0xff4f_8dff,
+            0xff11_52d6,
             WrapModeTile,
             out.cast(),
         )
     })?;
-    let pen = gdi::pen(0xffff_ffff, (s * 0.085).max(1.8))?;
+    let width = (s * 0.105).max(1.8);
+    let frame = gdi::rounded(gdi::rect(s * 0.23, s * 0.23, s * 0.48, s * 0.48), s * 0.16)?;
+    let white = gdi::pen(0xffff_ffff, width)?;
+    // A blue gap keeps the tail apart from the frame.
+    let gap = gdi::pen(0xff1f_62e2, width * 2.1)?;
+    let tail = gdi::pen(0xffff_c53d, width)?;
     unsafe {
         GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
         GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-        GdipFillPath(g, gradient.ptr(), shape.ptr());
-        GdipSetPenStartCap(pen.ptr(), LineCapRound);
-        GdipSetPenEndCap(pen.ptr(), LineCapRound);
-        let m = s * 0.24;
-        let k = s * 0.20;
-        for ((x1, y1), (x2, y2)) in [
-            ((m, m + k), (m, m)),
-            ((m, m), (m + k, m)),
-            ((s - m - k, m), (s - m, m)),
-            ((s - m, m), (s - m, m + k)),
-            ((m, s - m - k), (m, s - m)),
-            ((m, s - m), (m + k, s - m)),
-            ((s - m - k, s - m), (s - m, s - m)),
-            ((s - m, s - m - k), (s - m, s - m)),
-        ] {
-            GdipDrawLine(g, pen.ptr(), x1, y1, x2, y2);
+        GdipFillPath(g, gradient.ptr(), tile.ptr());
+        GdipSetPenLineJoin(white.ptr(), LineJoinRound);
+        GdipDrawPath(g, white.ptr(), frame.ptr());
+        for pen in [&gap, &tail] {
+            GdipSetPenStartCap(pen.ptr(), LineCapRound);
+            GdipSetPenEndCap(pen.ptr(), LineCapRound);
+            GdipDrawLine(g, pen.ptr(), s * 0.59, s * 0.59, s * 0.78, s * 0.78);
         }
         GdiFlush();
     }

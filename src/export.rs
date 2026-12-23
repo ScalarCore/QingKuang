@@ -93,7 +93,7 @@ fn dimensions(w: i32, h: i32) -> Option<(usize, usize)> {
     (bytes <= isize::MAX as usize).then_some((count, bytes))
 }
 
-fn write_dib(pixels: &[u32], w: i32, h: i32, destination: &mut [u8]) {
+pub(crate) fn write_dib(pixels: &[u32], w: i32, h: i32, destination: &mut [u8]) {
     let mut header: BITMAPINFOHEADER = unsafe { zeroed() };
     header.biSize = size_of::<BITMAPINFOHEADER>() as u32;
     header.biWidth = w;

@@ -1,17 +1,16 @@
 use super::shortcuts::{self, Action};
 use super::{editor::*, picker::Picker, pin, window::*};
 use crate::{
-    annotations::{qk_selection_edges, MarkPressAction},
+    annotations::{cell_color, qk_selection_edges, MarkPressAction},
     capture_host::*,
     export,
     ffi::Wide,
     hover_selection::*,
     ocr_job::qk_begin_ocr,
-    ppocr::qk_ppocr_prewarm,
     scroll_window::{self, scale, Bitmap},
     selection_paint::*,
     text_paint,
-    toolbar::{qk_overlay_bars, qk_toolbar_hit},
+    toolbar::{qk_overlay_bars, qk_toolbar_hit, COVER_PATTERN},
 };
 use std::{cell::RefCell, ffi::c_void, ptr, rc::Rc, slice};
 use windows_sys::{
@@ -33,6 +32,13 @@ const CARET: usize = 10;
 const HOVER_TIMER: usize = 11;
 const UIA_REPLY: u32 = WM_APP + 2;
 const ACTIONS: [u32; 16] = [1, 2, 3, 4, 5, 6, 0, 7, 13, 18, 17, 14, 8, 9, 10, 11];
+/// The buttons of the features that are turned on.
+fn actions() -> Vec<u32> {
+    ACTIONS
+        .into_iter()
+        .filter(|&action| super::settings::command_enabled(action))
+        .collect()
+}
 struct Overlay {
     instance: HINSTANCE,
     owner: HWND,
@@ -46,7 +52,7 @@ struct Overlay {
     temp: HRGN,
     badge: HFONT,
     live_bar: HWND,
-    live_ui: Option<(i32, i32, i32, usize, i32, bool)>,
+    live_ui: Option<(i32, i32, i32, u32, usize, i32, bool)>,
     picker: Option<Picker>,
     detector: *mut Hover,
     hover: RECT,
@@ -101,7 +107,7 @@ impl Overlay {
             self.selected(),
             self.monitor(self.selected()),
             dpi(self.hwnd),
-            ACTIONS.len() as i32 - 1,
+            actions().len() as i32 - 1,
             1,
             self.editor.tool,
         );
@@ -124,6 +130,10 @@ impl Overlay {
     }
     fn show_picker(&mut self, pt: POINT) {
         self.clear_picker();
+        // The loupe magnifies unflattened source pixels; disable it with any privacy mask.
+        if self.editor.marks.has_redaction() {
+            return;
+        }
         let monitor = intersection(self.monitor(rect(pt.x, pt.y, 1, 1)), self.limits());
         self.picker = Picker::new(&self.snapshot, pt, monitor, dpi(self.hwnd));
         if let Some(picker) = &mut self.picker {
@@ -235,15 +245,21 @@ impl Overlay {
                 let main = !empty(intersection(inflate(s.editor.main, 8), paint));
                 let sub =
                     !empty(s.editor.sub) && !empty(intersection(inflate(s.editor.sub, 8), paint));
-                s.editor
-                    .paint_bars(&target(dc), &ACTIONS.map(button), dpi, main, sub);
+                s.editor.paint_bars(
+                    &target(dc),
+                    &actions().into_iter().map(button).collect::<Vec<_>>(),
+                    dpi,
+                    main,
+                    sub,
+                    true,
+                );
                 let index = s.editor.hover_main as usize;
-                if let Some(hint) = ACTIONS.get(index).and_then(|&id| shortcuts::tooltip(id)) {
+                if let Some(hint) = actions().get(index).and_then(|&id| shortcuts::tooltip(id)) {
                     if !empty(intersection(inflate(s.editor.main, scale(64, dpi)), paint)) {
                         let units: Vec<_> = hint.encode_utf16().collect();
                         text_paint::qk_draw_tooltip(
                             dc,
-                            bar_cell(s.editor.main, index, ACTIONS.len(), dpi),
+                            bar_cell(s.editor.main, index, actions().len(), dpi),
                             mon,
                             Wide::borrowed(&units),
                             dpi,
@@ -372,6 +388,22 @@ impl Overlay {
             if self.frame.stage != LOCKED || self.editor.drawing || self.editor.editing() {
                 return;
             }
+            // Recording captures a new stream: the initial frames cannot inherit a still mask.
+            if self.editor.marks.has_redaction() {
+                unsafe {
+                    MessageBoxW(
+                        self.hwnd,
+                        if crate::settings::english() {
+                            w!("Still-image masks do not protect live recordings. Save the screenshot, or start a new selection to record.")
+                        } else {
+                            w!("截图遮盖不会保护录屏。请先保存截图；如需录屏，请重新框选。")
+                        },
+                        w!("QingKuang"),
+                        MB_OK,
+                    );
+                }
+                return;
+            }
             if crate::recording::active() {
                 let msg =
                     crate::settings::tr("已有录制，请先停止。", "A recording is already active.");
@@ -400,7 +432,7 @@ impl Overlay {
             return;
         }
         if action == 13 {
-            if !self.editor.marks.0.is_empty() {
+            if !self.editor.marks.0.is_empty() || self.editor.marks.has_redaction() {
                 unsafe {
                     MessageBoxW(
                         self.hwnd,
@@ -539,13 +571,13 @@ impl Overlay {
             return;
         }
         let r = self.selected();
-        let main = bar_hit(self.editor.main, pt, ACTIONS.len(), dpi);
-        if let Some(&action) = ACTIONS.get(main as usize) {
+        let main = bar_hit(self.editor.main, pt, actions().len(), dpi);
+        if let Some(&action) = actions().get(main as usize) {
             self.command(action);
             return;
         }
         let sub = qk_toolbar_hit(self.editor.sub, pt, self.editor.tool, dpi);
-        if sub >= 0 {
+        if sub >= 0 && (sub != COVER_PATTERN || self.live_bar.is_null()) {
             self.editor.sub_change(sub, self.snapshot.dc);
             dirty(self.hwnd, r, 16);
             dirty(self.hwnd, self.editor.sub, 12);
@@ -555,6 +587,7 @@ impl Overlay {
         {
             return;
         }
+        self.latch_cover_tile(pt);
         let edges = qk_selection_edges(r, pt, scale(7, dpi));
         if self.live_bar.is_null() && edges != 0 {
             self.editor.selected = -1;
@@ -596,13 +629,46 @@ impl Overlay {
             }
             MarkPressAction::None if self.editor.tool == 0 => {
                 self.hide_bar();
-                self.editor.marks.0.clear();
+                self.editor.clear_marks();
                 qk_start_selection(&mut self.frame, pt, 0, false);
                 grab(self.hwnd);
                 redraw(self.hwnd);
             }
             _ => {}
         }
+    }
+    fn sample_visible(&self, pt: POINT) -> Option<u32> {
+        let r = self.selected();
+        if !self.live_bar.is_null()
+            || self.frame.stage != LOCKED
+            || !inside(r, pt)
+            || inside(self.editor.main, pt)
+            || inside(self.editor.sub, pt)
+        {
+            return None;
+        }
+        // Sample the same flattened bitmap used by Save and OCR, never the
+        // raw capture, other applications or the screenshot dim layer.
+        let image = self.editor.crop(&self.snapshot, r)?;
+        Some(image.pixels()[((pt.y - r.top) * image.w + pt.x - r.left) as usize])
+    }
+    fn latch_cover_tile(&mut self, pt: POINT) {
+        if self.editor.needs_tile_color() {
+            let sample = self.sample_block(pt);
+            self.editor.sample_tile_color(sample);
+        }
+    }
+    // Same flattened bitmap and guards as `sample_visible`.
+    fn sample_block(&self, pt: POINT) -> Option<u32> {
+        self.sample_visible(pt)?;
+        let r = self.selected();
+        let image = self.editor.crop(&self.snapshot, r)?;
+        cell_color(
+            image.pixels(),
+            image.w,
+            image.h,
+            point(pt.x - r.left, pt.y - r.top),
+        )
     }
     fn motion(&mut self, pt: POINT) {
         let r = self.selected();
@@ -643,7 +709,7 @@ impl Overlay {
             dirty(self.hwnd, change, 0);
         } else if self.frame.stage == LOCKED {
             let dpi = dpi(self.hwnd);
-            let main = bar_hit(self.editor.main, pt, ACTIONS.len(), dpi);
+            let main = bar_hit(self.editor.main, pt, actions().len(), dpi);
             let sub = qk_toolbar_hit(self.editor.sub, pt, self.editor.tool, dpi);
             if self.live_bar.is_null()
                 && self.editor.tool == 0
@@ -734,10 +800,11 @@ impl Overlay {
         }
         self.editor.selected = -1;
         if self.editor.tool != 0 {
+            self.editor.reset_cover_mode();
             self.editor.tool = 0;
             self.layout();
         } else if self.live_bar.is_null() {
-            self.editor.marks.0.clear();
+            self.editor.clear_marks();
             qk_cancel_selection(&mut self.frame, true);
             self.editor.hover_main = -1;
             self.editor.hover_sub = -1;
@@ -967,7 +1034,6 @@ pub(crate) fn start(instance: HINSTANCE, owner: HWND) {
     if scroll_window::qk_scroll_review() {
         return;
     }
-    qk_ppocr_prewarm();
     unsafe {
         let current = qk_capture_overlay_window();
         if !current.is_null() && IsWindow(current) != 0 {
@@ -1090,6 +1156,9 @@ mod tests {
         System::Threading::GetCurrentThreadId,
     };
 
+    include!("../../../tests/rust/solid_cover.rs");
+    include!("../../../tests/rust/cover_modes.rs");
+
     unsafe fn pointer(hwnd: HWND, msg: u32, x: i32, y: i32) {
         SendMessageW(
             hwnd,
@@ -1101,7 +1170,8 @@ mod tests {
 
     #[test]
     fn selection_and_pin_message_paths_preserve_editor_and_window_behaviors() {
-        let _keys = shortcuts::TEST_LOCK.lock().unwrap();
+        let _keys = shortcuts::test_lock();
+        let _files = crate::recording::test_files();
         unsafe {
             let previous = GetThreadDesktop(GetCurrentThreadId());
             let name: Vec<_> = format!("QingKuang.CaptureTest.{}", std::process::id())
@@ -1167,7 +1237,7 @@ mod tests {
             pointer(first, WM_LBUTTONUP, 421, 311);
             let main = state::<Overlay>(first).unwrap().borrow().editor.main;
             let idx = ACTIONS.iter().position(|&a| a == 18).unwrap();
-            let cell = bar_cell(main, idx, ACTIONS.len(), dpi(first));
+            let cell = bar_cell(main, idx, actions().len(), dpi(first));
             pointer(
                 first,
                 WM_LBUTTONDOWN,

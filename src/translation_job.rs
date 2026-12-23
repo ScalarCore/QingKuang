@@ -65,14 +65,16 @@ fn translation(image: &Image, cancel: &AtomicBool) -> Result<(Bitmap, Vec<u16>, 
         let (first, end) = (head[0], head[1]);
         let start = offsets[result.lines[first].first as usize].start as usize;
         let finish = offsets[result.lines[end - 1].end as usize - 1].end as usize;
-        let original = &text[start..finish];
+        // Empty cells are put back after the translation.
+        let mut original = text[start..finish].to_vec();
+        original.dedup_by(|a, b| *a == 9 && *b == 9);
         if i != 0 {
             request.push('\n');
         }
         request.push_str(&format!(
             "[{}] {}",
             i + 1,
-            String::from_utf16_lossy(original)
+            String::from_utf16_lossy(&original)
         ));
         paragraphs.push((first..end, original));
     }
@@ -131,7 +133,7 @@ fn translation(image: &Image, cancel: &AtomicBool) -> Result<(Bitmap, Vec<u16>, 
     bitmap.pixels_mut().copy_from_slice(&image.pixels);
     let reply_text: Vec<_> = reply.text.encode_utf16().collect();
     let rendered = translation_layout::render_ocr(
-        bitmap.dc,
+        &mut bitmap,
         image,
         english,
         &result,
@@ -289,26 +291,9 @@ pub(crate) unsafe extern "C" fn qk_translation_needs_key(
     instance: windows_sys::Win32::Foundation::HINSTANCE,
     controller: HWND,
 ) -> bool {
-    use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::*};
     if translation::qk_translation_has_key() {
         return false;
     }
-    if MessageBoxW(
-        ptr::null_mut(),
-        if crate::settings::english() {
-            w!("Configure the translation service in Settings now?")
-        } else {
-            w!("截图翻译需要配置服务和 API Key，要现在打开设置吗？")
-        },
-        if crate::settings::english() {
-            w!("QingKuang · Translation")
-        } else {
-            w!("轻框 · 翻译")
-        },
-        MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST,
-    ) == IDYES
-    {
-        crate::settings_window::qk_open_settings(instance, controller);
-    }
+    crate::settings_window::open_translation_settings(instance, controller);
     true
 }
