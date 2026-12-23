@@ -1,8 +1,12 @@
 # 轻框截图（QingKuang）
 
-[English](README.en.md) · [版本发布](https://github.com/ScalarCore/QingKuang/releases) · [构建](#构建) · [MIT 许可证](LICENSE)
+**约 1.1 MB 的 Windows 截图工具：截图、贴图、长截图、OCR、原位翻译、录屏，一框完成。**
 
-**按 `Ctrl+Shift+A` 框选一块屏幕。** 按 `Enter` 复制，按 `T` 贴在桌面上，按 `V` 开始录屏。录屏时也能画框、写字和撤销标注。
+[⬇ 下载最新版](https://github.com/ScalarCore/QingKuang/releases/latest) · [English](README.en.md) · [构建](#构建) · [MIT 许可证](LICENSE)
+
+> Windows x64 · 免安装 · 单文件运行 · 下载包 660 KB · 截图默认只保存在内存中
+
+按 `Ctrl+Shift+A` 框选一块屏幕。按 `Enter` 复制，按 `T` 贴在桌面上，按 `V` 开始录屏。录屏时也能画框、写字和撤销标注。
 
 ![截图翻译演示：英文网页原地变成中文，版式不变](docs/demo.webp)
 
@@ -10,11 +14,11 @@
 
 https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
 
-轻框是 [ScalarCore](https://github.com/ScalarCore) 用 Rust 编写的 Windows x64 截图工具。主程序约 1.1 MB，单文件运行。截图默认只保存在内存中，OCR 在本机进行，增强识别模型可按需下载。
+轻框用 Rust 编写。OCR 在本机进行，增强识别模型可按需下载，不用就不占地方。
 
 ### 第一次使用
 
-把 `QingKuang.exe` 放进可写文件夹，双击后从系统托盘打开。右键托盘图标可以设置快捷键、界面语言和开机启动。没有可下载版本时，请参考[构建步骤](#构建)。
+从[最新版](https://github.com/ScalarCore/QingKuang/releases/latest)下载压缩包，解压后把 `QingKuang.exe` 放进可写文件夹，双击后从系统托盘打开。右键托盘图标可以设置快捷键、界面语言和开机启动。没有可下载版本时，请参考[构建步骤](#构建)。
 
 - **误点翻译**时，在翻译贴图上按 `Esc`，或右键选择「返回截图编辑」。识别中、翻译完成或失败时都能返回。原选区和标注会保留到关闭贴图或开始下一次截图为止。
 - **需要录旁白**时，右键托盘勾选「下次录制改用麦克风」。只对下一次录屏启用。默认录制系统播放的声音，不启用麦克风。可在托盘关闭下一次录屏的声音，也可在录屏期间点击工具栏的声音开关。
