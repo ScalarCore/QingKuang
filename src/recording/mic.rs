@@ -1,6 +1,7 @@
 //! Default input device. The recorder thread owns all WinMM buffers.
-use super::{encoder::Encoder, tr};
+use super::tr;
 use std::{
+    collections::VecDeque,
     mem::{size_of, zeroed},
     ptr,
 };
@@ -16,7 +17,7 @@ pub(super) struct Input {
     device: HWAVEIN,
     slots: Vec<*mut Slot>,
     cursor: usize,
-    offset: u64,
+    pending: VecDeque<u8>,
 }
 fn check(code: u32) -> Result<(), String> {
     if code == 0 {
@@ -49,7 +50,7 @@ impl Input {
                 device,
                 slots: Vec::with_capacity(COUNT),
                 cursor: 0,
-                offset: 0,
+                pending: VecDeque::new(),
             };
             for _ in 0..COUNT {
                 let slot = Box::into_raw(Box::new(zeroed::<Slot>()));
@@ -68,33 +69,31 @@ impl Input {
             Ok(input)
         }
     }
-    pub(super) fn drain(&mut self, encoder: &Encoder, stop: bool) -> Result<(), String> {
+    pub(super) fn read(&mut self, samples: &mut [u8]) -> Result<(), String> {
         unsafe {
-            if stop {
-                check(waveInReset(self.device))?;
-            }
             for _ in 0..COUNT {
                 let slot = self.slots[self.cursor];
                 let h = ptr::addr_of_mut!((*slot).header);
-                // WAVEHDR is packed. Read flags bytewise without assuming alignment.
+                // WAVEHDR is packed; only the low flag byte is needed.
                 let flags = ptr::read_volatile(ptr::addr_of!((*h).dwFlags).cast::<u8>());
                 if flags & WHDR_DONE as u8 == 0 {
                     break;
                 }
                 let n = ((*h).dwBytesRecorded as usize).min(CHUNK) & !1;
                 if n > 0 {
-                    encoder
-                        .sound(&(&(*slot).data)[..n], self.offset)
-                        .map_err(|e| e.to_string())?;
-                    self.offset += n as u64;
+                    self.pending.extend(&(&(*slot).data)[..n]);
+                    let extra = self.pending.len().saturating_sub(19200);
+                    self.pending.drain(..extra);
                 }
-                if !stop {
-                    check(waveInAddBuffer(self.device, h, HEADER))?;
-                }
+                check(waveInAddBuffer(self.device, h, HEADER))?;
                 self.cursor = (self.cursor + 1) % COUNT;
             }
-            Ok(())
         }
+        for slot in samples.chunks_exact_mut(2) {
+            slot[0] = self.pending.pop_front().unwrap_or_default();
+            slot[1] = self.pending.pop_front().unwrap_or_default();
+        }
+        Ok(())
     }
 }
 impl Drop for Input {

@@ -8,7 +8,15 @@ fn sampler_keeps_bgr_order_and_zero_padding() {
         w: 2,
         h: 2,
     };
-    let actual = image.sample([0.0, 0.0, 2.0, 2.0], 2, 2, 3, [0.0; 3], [1.0; 3]);
+    let actual = image.sample(
+        [0.0, 0.0, 2.0, 2.0],
+        (&Curve::default(), 0.0),
+        2,
+        2,
+        3,
+        [0.0; 3],
+        [1.0; 3],
+    );
     for (channel, expected) in [
         [0x33, 0x66, 0x99, 0xcc],
         [0x22, 0x55, 0x88, 0xbb],
@@ -27,7 +35,15 @@ fn sampler_keeps_bgr_order_and_zero_padding() {
             assert_eq!(value, expected as f32 / 255.0);
         }
     }
-    let actual = image.sample([0.0, 0.0, 2.0, 2.0], 1, 1, 1, [0.0; 3], [1.0; 3]);
+    let actual = image.sample(
+        [0.0, 0.0, 2.0, 2.0],
+        (&Curve::default(), 0.0),
+        1,
+        1,
+        1,
+        [0.0; 3],
+        [1.0; 3],
+    );
     assert_eq!(actual, [127.5 / 255.0, 110.5 / 255.0, 93.5 / 255.0]);
 }
 

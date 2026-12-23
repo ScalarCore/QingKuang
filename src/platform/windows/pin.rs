@@ -1,7 +1,7 @@
 use super::shortcuts::{self, Action};
 use super::{editor::*, window::*};
 use crate::{
-    annotations::{qk_pin_image_point, MarkPressAction},
+    annotations::{cell_color, qk_pin_image_point, MarkPressAction},
     capture_host::*,
     export::{self, Destination},
     ffi::Wide,
@@ -32,6 +32,7 @@ struct Pin {
     image: Bitmap,
     scaled: Bitmap,
     scaled_hq: bool,
+    sealed: Bitmap,
     paint: Bitmap,
     bar_bitmap: Bitmap,
     bar_bounds: RECT,
@@ -69,6 +70,7 @@ impl Pin {
             image,
             scaled: Bitmap::default(),
             scaled_hq: false,
+            sealed: Bitmap::default(),
             paint: Bitmap::default(),
             bar_bitmap: Bitmap::default(),
             bar_bounds: EMPTY,
@@ -117,33 +119,63 @@ impl Pin {
             return;
         }
         unsafe {
-            let source = if self.zoom == 1. {
-                self.image.dc
-            } else {
-                let matches = self.scaled.w == w && self.scaled.h == h;
-                if (!matches || (hq && !self.scaled_hq)) && self.scaled.make(w, h) {
-                    self.scaled_hq = qk_pin_scale(
-                        self.scaled.dc,
-                        self.image.pixels,
-                        self.image.w,
-                        self.image.h,
-                        w,
-                        h,
-                        hq,
-                    ) && hq;
+            let private = self.editor.marks.has_redaction();
+            if private {
+                // Bicubic filtering can mix neighbours over a mask edge. Mask at native
+                // resolution first, and never consult the unredacted scale cache here.
+                let bounds = self.limits();
+                let ok = self.editor.crop_into(&self.image, bounds, &mut self.sealed)
+                    && if self.zoom == 1. {
+                        BitBlt(self.paint.dc, 0, 0, w, h, self.sealed.dc, 0, 0, SRCCOPY) != 0
+                    } else {
+                        // The resampler can blend boundary pixels with its destination.
+                        // It must never blend with a cached, previously unmasked frame.
+                        GdiFlush();
+                        self.paint.pixels_mut().fill(0xff000000);
+                        qk_pin_scale(
+                            self.paint.dc,
+                            self.sealed.pixels,
+                            self.sealed.w,
+                            self.sealed.h,
+                            w,
+                            h,
+                            hq,
+                        )
+                    };
+                if !ok {
+                    GdiFlush();
+                    self.paint.pixels_mut().fill(0xff000000);
                 }
-                self.scaled.dc
-            };
-            if source.is_null() || BitBlt(self.paint.dc, 0, 0, w, h, source, 0, 0, SRCCOPY) == 0 {
-                return;
+            } else {
+                let source = if self.zoom == 1. {
+                    self.image.dc
+                } else {
+                    let matches = self.scaled.w == w && self.scaled.h == h;
+                    if (!matches || (hq && !self.scaled_hq)) && self.scaled.make(w, h) {
+                        self.scaled_hq = qk_pin_scale(
+                            self.scaled.dc,
+                            self.image.pixels,
+                            self.image.w,
+                            self.image.h,
+                            w,
+                            h,
+                            hq,
+                        ) && hq;
+                    }
+                    self.scaled.dc
+                };
+                if source.is_null() || BitBlt(self.paint.dc, 0, 0, w, h, source, 0, 0, SRCCOPY) == 0
+                {
+                    return;
+                }
+                self.editor.paint_marks(
+                    self.paint.dc,
+                    &self.image,
+                    None,
+                    ptr::null_mut(),
+                    self.zoom as f32,
+                );
             }
-            self.editor.paint_marks(
-                self.paint.dc,
-                &self.image,
-                None,
-                ptr::null_mut(),
-                self.zoom as f32,
-            );
             let dpi = dpi(self.hwnd);
             if self.annotating && !self.editor.text.active() && !self.editor.drawing {
                 self.editor.paint_handles(self.paint.dc, self.zoom, dpi);
@@ -167,7 +199,7 @@ impl Pin {
                 self.paint.pixels,
                 size(self.bounds),
                 origin(self.bounds),
-                self.opacity,
+                if private { 255 } else { self.opacity },
             );
         }
     }
@@ -182,6 +214,7 @@ impl Pin {
             &buffer_target(&self.bar_bitmap),
             &buttons,
             dpi(self.hwnd),
+            true,
             true,
             true,
         );
@@ -312,6 +345,7 @@ impl Pin {
             .is_some_and(|im| unsafe { export::qk_copy_bitmap(self.hwnd, im.pixels, im.w, im.h) })
     }
     fn toggle(&mut self) {
+        self.editor.reset_cover_mode();
         self.annotating = !self.annotating;
         self.editor.tool = i32::from(self.annotating);
         if !self.annotating {
@@ -320,7 +354,49 @@ impl Pin {
         self.present(true);
         self.layout_bar();
     }
+    fn sample_painted_image(&self, pt: POINT) -> Option<u32> {
+        let SIZE { cx: w, cy: h } = size(self.bounds);
+        if !inside(rect(0, 0, w, h), pt) {
+            return None;
+        }
+        let flattened = self.editor.crop(&self.image, self.limits())?;
+        if w == flattened.w && h == flattened.h {
+            return Some(flattened.pixels()[pt.y as usize * w as usize + pt.x as usize]);
+        }
+        let mut scaled = Bitmap::default();
+        if !scaled.make(w, h) {
+            return None;
+        }
+        scaled.pixels_mut().fill(0xff000000);
+        unsafe {
+            if !qk_pin_scale(
+                scaled.dc,
+                flattened.pixels,
+                flattened.w,
+                flattened.h,
+                w,
+                h,
+                true,
+            ) {
+                return None;
+            }
+        }
+        Some(scaled.pixels()[pt.y as usize * w as usize + pt.x as usize])
+    }
+    fn latch_cover_tile(&mut self, pt: POINT) {
+        if self.editor.needs_tile_color() {
+            let sample = self.sample_block(pt);
+            self.editor.sample_tile_color(sample);
+        }
+    }
+    // Read the unscaled image so the block matches the mosaic grid at any zoom.
+    fn sample_block(&self, pt: POINT) -> Option<u32> {
+        self.sample_painted_image(pt)?;
+        let image = self.editor.crop(&self.image, self.limits())?;
+        cell_color(image.pixels(), image.w, image.h, self.image_point(pt))
+    }
     fn press(&mut self, pt: POINT) {
+        self.latch_cover_tile(pt);
         let dpi = dpi(self.hwnd);
         if self.editor.text.active() {
             if inside(self.editor.text.delete, pt) {
@@ -350,6 +426,7 @@ impl Pin {
                 MarkPressAction::EditMark | MarkPressAction::StartDrawing => {
                     grab(self.hwnd);
                     self.present(true);
+                    self.present_bar();
                     return;
                 }
                 MarkPressAction::StartText => {
@@ -439,6 +516,8 @@ impl Pin {
         } else if self.move_offset.take().is_some() {
             release(self.hwnd);
         } else if self.editor.drawing {
+            // WM_MOUSEMOVE may be coalesced; include the actual button-up pixel.
+            self.editor.drag(ip, None, false);
             self.editor.finish_draw();
             release(self.hwnd);
             self.present(true);
@@ -471,6 +550,9 @@ impl Pin {
             return;
         }
         if down(VK_CONTROL) {
+            if self.editor.marks.has_redaction() {
+                return;
+            }
             self.opacity = unsafe { qk_pin_opacity(self.hwnd, self.opacity, delta) };
             return;
         }
@@ -549,6 +631,16 @@ impl Pin {
             }
         }
         if action == Some(Action::CopyText) && self.alternative.is_some() {
+            if self.editor.marks.has_redaction() {
+                self.set_badge(
+                    crate::settings::tr(
+                        "已遮盖，不复制原译文",
+                        "Redacted: translated text not copied",
+                    ),
+                    1500,
+                );
+                return;
+            }
             let ok = export::copy_text(self.hwnd, &self.translation);
             self.set_badge(
                 if ok {
@@ -981,4 +1073,38 @@ pub(super) fn inspect(hwnd: HWND) -> (RECT, usize, bool, f64) {
 #[cfg(test)]
 pub(super) fn test_bar(hwnd: HWND) -> HWND {
     unsafe { state::<Pin>(hwnd) }.expect("pin").borrow().bar
+}
+
+#[cfg(test)]
+pub(super) fn test_base_pixels(hwnd: HWND) -> Vec<u32> {
+    let pin = unsafe { state::<Pin>(hwnd) }.unwrap();
+    let p = pin.borrow();
+    p.image.pixels().to_vec()
+}
+
+#[cfg(test)]
+pub(super) fn test_redaction_at_zoom(hwnd: HWND) -> Vec<u32> {
+    let pin = unsafe { state::<Pin>(hwnd) }.unwrap();
+    let mut p = pin.borrow_mut();
+    assert!(p.editor.marks.has_redaction());
+    assert_eq!(p.editor.swatch(), 3, "pin bottom palette applied");
+    p.annotating = false;
+    p.focused = false;
+    p.zoom_badge = false;
+    p.zoom = 0.73;
+    p.bounds = rect(
+        20,
+        20,
+        (p.image.w as f64 * p.zoom).round() as i32,
+        (p.image.h as f64 * p.zoom).round() as i32,
+    );
+    p.present(true);
+    p.paint.pixels().to_vec()
+}
+
+#[cfg(test)]
+pub(super) fn test_swatch_bar(hwnd: HWND) -> (HWND, RECT) {
+    let pin = unsafe { state::<Pin>(hwnd) }.unwrap();
+    let p = pin.borrow();
+    (p.bar, p.editor.sub)
 }

@@ -7,7 +7,9 @@ use std::{
 use windows_sys::{
     core::{w, PCWSTR},
     Win32::{
-        Foundation::{HINSTANCE, HWND, POINT, RECT, SIZE},
+        Foundation::{
+            GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, POINT, RECT, SIZE,
+        },
         Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         UI::WindowsAndMessaging::*,
     },
@@ -66,7 +68,7 @@ pub(crate) unsafe extern "C" fn qk_register_capture_window(
     spec.lpszClassName = class;
     spec.lpfnWndProc = proc;
     spec.hCursor = LoadCursorW(ptr::null_mut(), CURSORS[index]);
-    RegisterClassW(&spec) != 0
+    RegisterClassW(&spec) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS
 }
 
 #[no_mangle]

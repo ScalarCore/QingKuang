@@ -1,4 +1,6 @@
-use crate::{ffi::Wide, http::Request, provider::Provider, settings, translate_json};
+use crate::{
+    ffi::Wide, free_translate, http::Request, provider::Provider, settings, translate_json,
+};
 use std::{collections::VecDeque, env, io::Read, sync::Mutex};
 
 type CacheKey = (String, bool, String);
@@ -6,7 +8,7 @@ type Cache = VecDeque<(CacheKey, String)>;
 static CACHE: Mutex<Cache> = Mutex::new(VecDeque::new());
 
 #[repr(i32)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     Ok,
     NoKey,
@@ -45,13 +47,21 @@ impl<'a> Service<'a> {
     fn load(config: &'a str, environment: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
         let provider = Provider::parse(settings::lookup(config, "provider"))?;
         let endpoint = provider.endpoint(settings::lookup(config, "custom_base_url"))?;
+        if provider.free() {
+            return Some(Self {
+                provider,
+                key: String::new(),
+                endpoint,
+                model: "",
+            });
+        }
         let model = match settings::lookup(config, provider.model_field()) {
             "" => provider.model(),
             value => value,
         };
         let key = match settings::lookup(config, provider.key_field()) {
             "" => environment(provider.env_key()).unwrap_or_default(),
-            value => value.to_owned(),
+            value => crate::secret::reveal(value),
         };
         if model.is_empty()
             || model.contains(['\r', '\n', '\0'])
@@ -136,13 +146,24 @@ fn run(
             ..Result::new(Status::Ok, text)
         };
     }
-    let request = translate_json::request_for(provider, model, &prompt(to_english), &cache_key.2);
-    let Some((code, body)) = fetch(&endpoint, &key, &request) else {
+    let (url, request) = if provider.free() {
+        free_translate::request(provider, &endpoint, to_english, &cache_key.2)
+    } else {
+        let prompt = prompt(to_english);
+        let body = translate_json::request_for(provider, model, &prompt, &cache_key.2);
+        (endpoint, body)
+    };
+    let Some((code, body)) = fetch(&url, &key, &request) else {
         return Result::new(Status::Network, "");
     };
 
     if code == 200 {
-        let Some((text, tokens)) = translate_json::response(&body, true) else {
+        let parsed = if provider.free() {
+            free_translate::response(provider, &body, &cache_key.2).map(|text| (text, -1))
+        } else {
+            translate_json::response(&body, true)
+        };
+        let Some((text, tokens)) = parsed else {
             return Result::new(
                 Status::Server,
                 settings::tr("返回内容无法解析", "Invalid response"),
@@ -164,6 +185,47 @@ fn run(
     Result::new(status, format!("HTTP {code}"))
 }
 
+/// Sends a tiny request with the values typed in the settings window.
+pub(crate) fn test_connection(
+    provider: Provider,
+    key: &str,
+    model: &str,
+    custom_base_url: &str,
+) -> Status {
+    if provider.free() {
+        let service = Service {
+            provider,
+            key: String::new(),
+            endpoint: provider.base_url().into(),
+            model: "",
+        };
+        let cache = Mutex::new(VecDeque::new());
+        return run(Some(service), "hello".into(), false, &cache, request).status;
+    }
+    let key = match key.trim() {
+        "" => env::var(provider.env_key()).unwrap_or_default(),
+        value => value.to_owned(),
+    };
+    let model = match model.trim() {
+        "" => provider.model(),
+        value => value,
+    };
+    let Some(endpoint) = provider.endpoint(custom_base_url.trim()) else {
+        return Status::Network;
+    };
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) || model.is_empty() {
+        return Status::NoKey;
+    }
+    let body = translate_json::request_for(provider, model, "Reply with OK.", "hi");
+    match request(&endpoint, &key, &body) {
+        None => Status::Network,
+        Some((200, _)) => Status::Ok,
+        Some((401 | 403, _)) => Status::Auth,
+        Some((402, _)) => Status::Balance,
+        Some(_) => Status::Server,
+    }
+}
+
 fn request(endpoint: &str, key: &str, body: &[u8]) -> Option<(u32, Vec<u8>)> {
     let root = endpoint.strip_prefix("https://")?;
     let (authority, _) = root.split_once('/')?;
@@ -171,7 +233,14 @@ fn request(endpoint: &str, key: &str, body: &[u8]) -> Option<(u32, Vec<u8>)> {
         Some((host, port)) => (host, port.parse().ok()?),
         None => (authority, 443),
     };
-    let headers = format!("Content-Type: application/json\r\nAuthorization: Bearer {key}\r\n");
+    // Only the free services come without a key; Google takes a form.
+    let headers = if !key.is_empty() {
+        format!("Content-Type: application/json\r\nAuthorization: Bearer {key}\r\n")
+    } else if body.starts_with(b"q=") {
+        "Content-Type: application/x-www-form-urlencoded\r\n".into()
+    } else {
+        "Content-Type: application/json\r\n".into()
+    };
     let response = Request {
         agent: "QingKuang/1.0",
         method: "POST",

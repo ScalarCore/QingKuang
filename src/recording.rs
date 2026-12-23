@@ -4,13 +4,17 @@ mod encoder;
 #[cfg(not(test))]
 mod mic;
 mod outline;
+mod playback;
 mod save;
 use crate::{scroll_window::Bitmap, settings::tr};
 pub(crate) use controls::*;
 use std::{
     path::PathBuf,
     ptr,
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError},
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
@@ -141,7 +145,128 @@ fn grab(image: &mut Bitmap, crop: &mut Bitmap, r: RECT) -> bool {
     }
 }
 
-fn record(file: PathBuf, r: RECT, stop: Receiver<()>, mic: bool) -> Outcome {
+// Each change gets an epoch: even a quick off/on cycle closes the previous
+// input and discards pending samples, rather than replaying them later.
+pub(super) struct AudioSwitch {
+    epoch: AtomicU64,
+    failed: AtomicU64,
+    microphone: bool,
+}
+impl AudioSwitch {
+    fn new(on: bool, microphone: bool) -> Self {
+        Self {
+            epoch: AtomicU64::new(u64::from(on)),
+            failed: AtomicU64::new(u64::MAX),
+            microphone,
+        }
+    }
+    fn toggle(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+    fn state(&self) -> (bool, bool) {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        (epoch & 1 != 0, self.failed.load(Ordering::SeqCst) == epoch)
+    }
+}
+#[cfg(not(test))]
+enum AudioInput {
+    System(playback::Input),
+    Microphone(mic::Input),
+}
+#[cfg(not(test))]
+impl AudioInput {
+    fn start(microphone: bool) -> Result<Self, ()> {
+        if microphone {
+            mic::Input::start().map(Self::Microphone).map_err(|_| ())
+        } else {
+            playback::Input::start().map(Self::System).map_err(|_| ())
+        }
+    }
+    fn read(&mut self, samples: &mut [u8]) -> Result<(), ()> {
+        match self {
+            Self::System(input) => input.read(samples).map_err(|_| ()),
+            Self::Microphone(input) => input.read(samples).map_err(|_| ()),
+        }
+    }
+}
+struct AudioTrack<'a> {
+    switch: &'a AudioSwitch,
+    epoch: u64,
+    offset: u64,
+    buffer: Vec<u8>,
+    #[cfg(not(test))]
+    input: Option<AudioInput>,
+}
+impl<'a> AudioTrack<'a> {
+    fn new(switch: &'a AudioSwitch) -> Self {
+        let mut track = Self {
+            switch,
+            epoch: u64::MAX,
+            offset: 0,
+            buffer: Vec::with_capacity(3840),
+            #[cfg(not(test))]
+            input: None,
+        };
+        track.update_device();
+        track
+    }
+    fn update_device(&mut self) -> bool {
+        let epoch = self.switch.epoch.load(Ordering::SeqCst);
+        if epoch == self.epoch {
+            return false;
+        }
+        self.epoch = epoch;
+        #[cfg(not(test))]
+        {
+            self.input = None;
+            if epoch & 1 != 0 {
+                match AudioInput::start(self.switch.microphone) {
+                    Ok(input) => self.input = Some(input),
+                    Err(_) => self.switch.failed.store(epoch, Ordering::SeqCst),
+                }
+            }
+        }
+        true
+    }
+    fn write_until(&mut self, enc: &encoder::Encoder, time: i64) -> windows::core::Result<()> {
+        let end = (time.max(0) as u64 * 48000 / 10_000_000) * 2;
+        let changed = self.update_device();
+        // After a long machine stall, do not spend minutes writing silence.
+        // Give the next audio sample its real timeline offset instead.
+        if end.saturating_sub(self.offset) > 192000 {
+            self.offset = end.saturating_sub(192000);
+        }
+        while self.offset < end {
+            let len = (end - self.offset).min(3840) as usize;
+            self.buffer.resize(len, 0);
+            self.buffer.fill(0);
+            if !changed && self.epoch & 1 != 0 {
+                #[cfg(not(test))]
+                if let Some(input) = self.input.as_mut() {
+                    if input.read(&mut self.buffer).is_err() {
+                        self.input = None;
+                        self.switch.failed.store(self.epoch, Ordering::SeqCst);
+                        self.buffer.fill(0);
+                    }
+                }
+                #[cfg(test)]
+                for (i, slot) in self.buffer.chunks_exact_mut(2).enumerate() {
+                    let t = self.offset / 2 + i as u64;
+                    let value =
+                        ((t as f64 * std::f64::consts::TAU * 440. / 48000.).sin() * 8000.) as i16;
+                    slot.copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            if self.switch.epoch.load(Ordering::SeqCst) != self.epoch {
+                self.buffer.fill(0);
+            }
+            enc.sound(&self.buffer, self.offset)?;
+            self.offset += len as u64;
+        }
+        Ok(())
+    }
+}
+fn record(file: PathBuf, r: RECT, stop: Receiver<()>, switch: &AudioSwitch) -> Outcome {
     let (w, h) =
         dimensions(r).ok_or_else(|| tr("录制区域过小。", "Region too small.").to_owned())?;
     let mut image = Bitmap::default();
@@ -160,22 +285,9 @@ fn record(file: PathBuf, r: RECT, stop: Receiver<()>, mic: bool) -> Outcome {
             file.display()
         )
     };
-    let enc = encoder::Encoder::open(&file, w as u32, h as u32, mic).map_err(&error)?;
-    #[cfg(not(test))]
-    let mut input = if mic {
-        match mic::Input::start() {
-            Ok(input) => Some(input),
-            Err(e) => {
-                drop(enc);
-                let _ = std::fs::remove_file(&file);
-                return Err(e);
-            }
-        }
-    } else {
-        None
-    };
-    #[cfg(test)]
-    let mut offset = 0;
+    // Reserve an audio stream up front so it can be enabled mid-recording.
+    let enc = encoder::Encoder::open(&file, w as u32, h as u32, true).map_err(&error)?;
+    let mut audio = AudioTrack::new(switch);
     let interval = Duration::from_secs_f64(1. / FPS as f64);
     let start = Instant::now();
     let mut time = 0;
@@ -183,10 +295,6 @@ fn record(file: PathBuf, r: RECT, stop: Receiver<()>, mic: bool) -> Outcome {
         // Stop may arrive while WriteSample is busy. Don't capture a later
         // frame after the user stops or the display layout changes.
         if time != 0 && stop.try_recv().is_ok() {
-            #[cfg(not(test))]
-            if let Some(input) = input.as_mut() {
-                break input.drain(&enc, true);
-            }
             break Ok(());
         }
         if !grab(&mut image, &mut crop, r) {
@@ -210,39 +318,30 @@ fn record(file: PathBuf, r: RECT, stop: Receiver<()>, mic: bool) -> Outcome {
         if let Err(e) = enc.frame(image.pixels(), time, (next - time).max(1)) {
             break Err(error(e));
         }
-        #[cfg(not(test))]
-        if let Some(input) = input.as_mut() {
-            if let Err(e) = input.drain(&enc, done) {
-                break Err(e);
-            }
-        }
-        #[cfg(test)]
-        if mic {
-            let end = (next as u64 * 48000 / 10_000_000) * 2;
-            let tone: Vec<u8> = (offset / 2..end / 2)
-                .flat_map(|i| {
-                    ((i as f64 * std::f64::consts::TAU * 440. / 48000.)
-                        .sin()
-                        .mul_add(8000., 0.) as i16)
-                        .to_le_bytes()
-                })
-                .collect();
-            if !tone.is_empty() {
-                enc.sound(&tone, offset).map_err(&error)?;
-                offset = end;
-            }
+        if let Err(e) = audio.write_until(&enc, next) {
+            break Err(error(e));
         }
         if done {
             break Ok(());
         }
         time = next;
     };
+    drop(audio);
     enc.finish().map_err(error)?;
     result?;
     Ok(file)
 }
 fn time_to_duration(t: i64) -> Duration {
     Duration::from_nanos(t as u64 * 100)
+}
+
+/// Held by tests that save a recording: they share the folder of unsaved files.
+#[cfg(test)]
+pub(crate) fn test_files() -> std::sync::MutexGuard<'static, ()> {
+    static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -314,6 +413,40 @@ mod tests {
         assert!(dst.pixels().iter().all(|c| c & 0xffffff == 0x00ff00));
     }
     #[test]
+    fn synthetic_mp4_mutes_and_resumes_without_leaking_tone() {
+        use std::sync::Arc;
+        let p = std::env::temp_dir().join(format!("QK-muted-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        std::fs::File::create_new(&p).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let switch = Arc::new(AudioSwitch::new(true, false));
+        let a = switch.clone();
+        let t = std::thread::spawn(move || {
+            for _ in 0..2 {
+                std::thread::sleep(Duration::from_millis(550));
+                a.toggle();
+            }
+            std::thread::sleep(Duration::from_millis(550));
+            tx.send(()).ok();
+        });
+        let result = record(
+            p.clone(),
+            RECT {
+                left: 100,
+                top: 80,
+                right: 421,
+                bottom: 311,
+            },
+            rx,
+            &switch,
+        );
+        t.join().unwrap();
+        assert_eq!(result, Ok(p.clone()));
+        let verified = unsafe { encoder::verify_muted_sections(&p) };
+        std::fs::remove_file(p).unwrap();
+        verified.unwrap();
+    }
+    #[test]
     fn synthetic_mp4() {
         let p = std::env::temp_dir().join(format!("QK-synthetic-{}.mp4", std::process::id()));
         std::fs::File::create_new(&p).unwrap();
@@ -331,7 +464,7 @@ mod tests {
                 bottom: 311,
             },
             rx,
-            true,
+            &AudioSwitch::new(true, false),
         );
         t.join().unwrap();
         assert_eq!(result, Ok(p.clone()));

@@ -27,40 +27,23 @@ extern "C" void qk_open_settings_with(HINSTANCE, HWND, ModelCallbacks);
 extern "C" void qk_close_settings();
 
 HWND settingsWindow() {
-    return FindWindowW(L"QingKuang.Settings.Egui", nullptr);
+    return FindWindowW(L"QingKuang.Settings.Native", nullptr);
 }
 
-void click(HWND window, int x, int y) {
-    // Coordinates are in logical pixels relative to the settings form.
-    const UINT dpi = GetDpiForWindow(window);
-    const LPARAM location = MAKELPARAM(qk::scaleDpi(x, dpi), qk::scaleDpi(y, dpi));
-    SendMessageW(window, WM_MOUSEMOVE, 0, location);
-    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, location);
-    SendMessageW(window, WM_LBUTTONUP, 0, location);
+void click(HWND window, int id) {
+    HWND item = GetDlgItem(window, id);
+    assert(item);
+    SendMessageW(item, BM_CLICK, 0, 0);
 }
 
 void key(HWND window, WPARAM vk) {
     SendMessageW(window, WM_KEYDOWN, vk, 0);
-    SendMessageW(window, WM_KEYUP, vk, 0);
-    UpdateWindow(window);
 }
 
-uint64_t snapshot(HWND window) {
-    RECT rect{};
-    assert(GetClientRect(window, &rect));
-    qk::DibBitmap frame;
-    assert(frame.create(rect.right, rect.bottom));
-    SendMessageW(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(frame.dc), PRF_CLIENT);
-    GdiFlush();
-    uint64_t hash = 1469598103934665603ull;
-    bool hasInk = false;
-    for (int i = 0; i < frame.width * frame.height; ++i) {
-        const auto pixel = frame.pixels[i] & 0xffffff;
-        hash = (hash ^ pixel) * 1099511628211ull;
-        hasInk |= pixel < 0x888888;
-    }
-    assert(hasInk);
-    return hash;
+std::wstring snapshot(HWND window) {
+    wchar_t status[512]{};
+    assert(GetDlgItemTextW(window, 22, status, 512));
+    return status;
 }
 } // namespace
 
@@ -82,14 +65,14 @@ int main() {
     assert(settingsWindow() == dialog);
     const auto idle = snapshot(dialog);
 
-    click(dialog, 60, 251);
+    click(dialog, 17);
     assert(current == State::Running);
     const auto downloading = snapshot(dialog);
     assert(downloading != idle);
     current = State::Failed;
     SendMessageW(dialog, WM_TIMER, 1, 0);
     assert(snapshot(dialog) != downloading);
-    click(dialog, 36, 251);
+    click(dialog, 17);
     assert(current == State::Running);
     current = State::Done;
     SendMessageW(dialog, WM_TIMER, 1, 0);
@@ -102,13 +85,13 @@ int main() {
     const HWND draft = settingsWindow();
     assert(draft);
     snapshot(draft);
-    click(draft, 180, 63);
+    click(draft, 11);
     key(draft, VK_F6);
     snapshot(draft);
-    click(draft, 180, 100);
+    click(draft, 12);
     key(draft, VK_F6);
     snapshot(draft);
-    click(draft, 460, 500);
+    click(draft, 1);
     assert(IsWindow(draft) && settings::get(L"capture_hotkey") == L"none");
     // Cancel the duplicate shortcut draft. The next save must use fresh values.
     key(draft, VK_ESCAPE);
@@ -117,9 +100,8 @@ int main() {
     const HWND reopened = settingsWindow();
     assert(reopened);
     snapshot(reopened);
-    click(reopened, 195, 355);
-    key(reopened, VK_END);
-    SendMessageW(reopened, WM_CHAR, L'x', 0);
+    SendDlgItemMessageW(reopened, 21, EM_SETSEL, 1000, 1000);
+    SendDlgItemMessageW(reopened, 21, WM_CHAR, L'x', 0);
     UpdateWindow(reopened);
     key(reopened, VK_RETURN);
     assert(!IsWindow(reopened) && settings::get(L"model") == L"deepseek-chatx");
@@ -128,9 +110,8 @@ int main() {
     const HWND last = settingsWindow();
     assert(last);
     snapshot(last);
-    click(last, 195, 355);
-    key(last, VK_END);
-    SendMessageW(last, WM_CHAR, L'y', 0);
+    SendDlgItemMessageW(last, 21, EM_SETSEL, 1000, 1000);
+    SendDlgItemMessageW(last, 21, WM_CHAR, L'y', 0);
     UpdateWindow(last);
     qk_close_settings();
     assert(!IsWindow(last) && settings::get(L"model") == L"deepseek-chatx");
@@ -138,13 +119,13 @@ int main() {
     const HWND shortcuts = settingsWindow();
     assert(shortcuts);
     snapshot(shortcuts);
-    click(shortcuts, 180, 63);
+    click(shortcuts, 11);
     key(shortcuts, VK_F23);
     snapshot(shortcuts);
-    click(shortcuts, 180, 100);
+    click(shortcuts, 12);
     key(shortcuts, VK_F24);
     snapshot(shortcuts);
-    click(shortcuts, 460, 500);
+    click(shortcuts, 1);
     assert(!IsWindow(shortcuts));
     assert(settings::get(L"capture_hotkey") == L"F23" && settings::get(L"pin_hotkey") == L"F24");
 
@@ -152,15 +133,15 @@ int main() {
     const HWND reset = settingsWindow();
     assert(reset);
     snapshot(reset);
-    click(reset, 180, 63);
+    click(reset, 11);
     key(reset, VK_BACK);
     snapshot(reset);
-    click(reset, 180, 100);
+    click(reset, 12);
     key(reset, VK_BACK);
     snapshot(reset);
-    click(reset, 460, 500);
+    click(reset, 1);
     assert(!IsWindow(reset));
     assert(settings::get(L"capture_hotkey") == L"none" && settings::get(L"pin_hotkey") == L"none");
     DestroyWindow(controller);
-    std::puts("PASS: egui settings open, OCR download and retry states, shortcut capture and reset, duplicate rejection, save and cancel");
+    std::puts("PASS: native settings open, OCR download and retry states, shortcut capture and reset, duplicate rejection, save and cancel");
 }

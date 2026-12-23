@@ -19,6 +19,34 @@ const MAX_CONFIG: u64 = 65536;
 
 static ENGLISH: AtomicBool = AtomicBool::new(false);
 
+/// Optional features with their toolbar command and settings key.
+pub(crate) const FEATURES: [(u32, &str); 3] = [
+    (14, "feature_ocr"),
+    (17, "feature_translate"),
+    (18, "feature_record"),
+];
+static HIDDEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Which features the configuration turns off; everything is on by default.
+pub(crate) fn hidden_features(config: &str) -> [bool; 3] {
+    FEATURES.map(|(_, key)| lookup(config, key) == "0")
+}
+
+pub(crate) fn set_hidden_features(hidden: [bool; 3]) {
+    let mask = (0..3)
+        .filter(|&i| hidden[i])
+        .fold(0, |mask, i| mask | 1 << i);
+    HIDDEN.store(mask, Ordering::Relaxed);
+}
+
+pub(crate) fn command_enabled(command: u32) -> bool {
+    let hidden = HIDDEN.load(Ordering::Relaxed);
+    FEATURES
+        .iter()
+        .enumerate()
+        .all(|(i, feature)| feature.0 != command || hidden & (1 << i) == 0)
+}
+
 pub(crate) fn set_language(language: Language) {
     ENGLISH.store(language == Language::En, Ordering::Relaxed);
 }
@@ -180,6 +208,27 @@ pub(crate) fn save(values: &[(String, String)]) -> bool {
         return false;
     };
     write(&settings_path(), &update(&read(), values)).is_ok()
+}
+
+/// Encrypts keys that an older version, or a hand edit, left in plain text.
+pub(crate) fn migrate_secrets() {
+    let values: Vec<_> = crate::provider::Provider::ALL
+        .into_iter()
+        .filter_map(|provider| {
+            let text = read();
+            let stored = lookup(&text, provider.key_field());
+            if stored.is_empty() || crate::secret::is_protected(stored) {
+                return None;
+            }
+            Some((
+                provider.key_field().to_owned(),
+                crate::secret::protect(stored)?,
+            ))
+        })
+        .collect();
+    if !values.is_empty() {
+        save(&values);
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

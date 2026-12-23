@@ -125,3 +125,29 @@ fn provider_keys_routes_and_cache_are_isolated() {
     }
     assert!(Service::load("api_key=", |_| Some("fake\r\ninjection".into())).is_none());
 }
+
+#[test]
+#[ignore = "talks to the live Google and Microsoft endpoints"]
+fn free_services_translate_numbered_paragraphs_online() {
+    for provider in ["google", "microsoft"] {
+        for (text, to_english) in [
+            (
+                "[1] Open settings\n[2] Name\tPrice\n[3] The file was saved.",
+                false,
+            ),
+            ("[1] 打开设置\n[2] 文件已保存", true),
+        ] {
+            let config = format!("provider={provider}");
+            let cache = Mutex::new(VecDeque::new());
+            let result = run(
+                Service::load(&config, |_| None),
+                text.into(),
+                to_english,
+                &cache,
+                request,
+            );
+            println!("{provider}: {:?} {:?}", result.status, result.text);
+            assert_eq!(result.status, Status::Ok);
+        }
+    }
+}

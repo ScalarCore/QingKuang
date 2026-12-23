@@ -23,7 +23,7 @@ pub(crate) unsafe fn paint_live_bar(canvas: HWND, bar: HWND, dc: HDC) -> bool {
     if !empty(sub) {
         e.sub = shift(sub, offset);
     }
-    e.paint_bars(&target(dc), &TOOLS.map(button), dpi(bar), true, true);
+    e.paint_bars(&target(dc), &TOOLS.map(button), dpi(bar), true, true, false);
     e.main = main;
     e.sub = sub;
     true
@@ -34,6 +34,7 @@ impl Overlay {
         qk_forget_capture_window(0, self.hwnd);
         KillTimer(self.hwnd, HOVER_TIMER);
         self.live_bar = bar;
+        self.editor.reset_cover_mode();
         self.editor.tool = 0;
         self.editor.selected = -1;
         self.editor.hover_main = -1;
@@ -73,13 +74,10 @@ impl Overlay {
             let mut b = EMPTY;
             GetWindowRect(bar, &mut b);
             let tools = crate::recording::tools_rect(d);
-            let w = tools.right;
+            let w = crate::recording::bar_width(d);
             let h = px(40);
-            let extra = if matches!(self.editor.tool, 0 | 5) {
-                0
-            } else {
-                px(34) + px(5)
-            };
+            let sub_width = crate::toolbar::sub_toolbar_width(self.editor.tool, d);
+            let extra = if sub_width == 0 { 0 } else { px(34) + px(5) };
             let bounds = monitor(origin(b), true).unwrap_or(self.virtual_bounds);
             let y = b.top.min(bounds.bottom - h - extra).max(bounds.top);
             let x = b.left.min(bounds.right - w).max(bounds.left);
@@ -87,7 +85,7 @@ impl Overlay {
             let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(16), px(16));
             if extra > 0 {
                 let sub = CreateRoundRectRgn(
-                    w - px(242),
+                    w - sub_width,
                     h + px(5),
                     w + 1,
                     h + extra + 1,
@@ -104,7 +102,7 @@ impl Overlay {
             ScreenToClient(hwnd, &mut p);
             self.editor.main = shift(tools, p);
             self.editor.sub = if extra > 0 {
-                rect(p.x + w - px(242), p.y + h + px(5), px(242), px(34))
+                rect(p.x + w - sub_width, p.y + h + px(5), sub_width, px(34))
             } else {
                 EMPTY
             };
@@ -134,7 +132,8 @@ impl Overlay {
             e.tool,
             e.hover_main,
             e.hover_sub,
-            e.color,
+            e.cover_paint(),
+            e.swatch(),
             e.current_size(),
             !e.marks.0.is_empty(),
         );

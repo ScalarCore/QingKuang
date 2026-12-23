@@ -29,7 +29,8 @@ const CLOSE_PINS: usize = 2003;
 const SETTINGS: usize = 2004;
 const CHECK: usize = 2011;
 const AUTO: usize = 2012;
-const MIC: usize = 2010;
+const AUDIO: usize = 2010;
+const RECORD_MIC_NEXT: usize = 2023;
 const EXIT: usize = 2005;
 
 struct Hooks {
@@ -156,18 +157,26 @@ fn menu(app: &App<'_>, hwnd: HWND) {
                 wide(tr("停止录制并保存", "Stop and save recording")).as_ptr(),
             );
         }
-        if !recording::active() {
+        {
             AppendMenuW(
                 menu,
                 MF_STRING
-                    | if recording::mic_enabled() {
+                    | if recording::audio_enabled() {
                         MF_CHECKED
                     } else {
                         0
                     },
-                MIC,
+                AUDIO,
+                wide(tr("录制声音", "Record audio")).as_ptr(),
+            );
+        }
+        if !recording::active() && !recording::saving() {
+            AppendMenuW(
+                menu,
+                MF_STRING | if recording::mic_next() { MF_CHECKED } else { 0 },
+                RECORD_MIC_NEXT,
                 wide(tr(
-                    "下次录屏使用麦克风",
+                    "下次录制改用麦克风",
                     "Use microphone for next recording",
                 ))
                 .as_ptr(),
@@ -273,7 +282,8 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         );
                     }
                 }
-                MIC => recording::toggle_mic(),
+                AUDIO => recording::toggle_audio(),
+                RECORD_MIC_NEXT => recording::toggle_mic_next(),
                 EXIT => {
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
@@ -333,6 +343,10 @@ fn run(instance: HINSTANCE, hooks: &Hooks, mutex_name: PCWSTR, hotkeys: impl FnO
             return 0;
         }
 
+        // Only the single running instance rewrites the settings file.
+        crate::settings::migrate_secrets();
+        crate::ocr_models::cleanup();
+
         let _com = Com(CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0);
         let mut gdip = 0;
         let mut input: GdiplusStartupInput = zeroed();
@@ -388,7 +402,7 @@ fn run(instance: HINSTANCE, hooks: &Hooks, mutex_name: PCWSTR, hotkeys: impl FnO
                 }
                 return if result < 0 { 1 } else { msg.wParam as i32 };
             }
-            if (hooks.ocr_message)(&msg) {
+            if settings_window::handle_message(&msg) || (hooks.ocr_message)(&msg) {
                 continue;
             }
             TranslateMessage(&msg);

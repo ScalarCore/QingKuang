@@ -82,3 +82,12 @@ fn an_oversize_update_keeps_the_previously_committed_ini() {
     fs::remove_file(path).unwrap();
     assert_eq!(written, second);
 }
+
+#[test]
+fn features_are_on_unless_the_file_turns_them_off() {
+    assert_eq!(hidden_features(""), [false; 3]);
+    assert_eq!(
+        hidden_features("feature_ocr=1\nfeature_translate=0\nfeature_record=0"),
+        [false, true, true]
+    );
+}

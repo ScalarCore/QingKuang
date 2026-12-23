@@ -261,6 +261,47 @@ pub(crate) extern "C" fn installed() -> bool {
     directory().is_ok_and(|dir| SOURCES.iter().all(|s| dir.join(s.file).is_file()))
 }
 
+fn remove_models(directory: &Path) -> Result<(), String> {
+    for source in &SOURCES {
+        let path = directory.join(source.file);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            // A loaded DLL cannot be deleted, only renamed; it goes on the next start.
+            Err(_) => fs::rename(
+                &path,
+                directory.join(format!("{}.{}.old", source.file, std::process::id())),
+            )
+            .map_err(|_| format!("无法删除 ocr\\{}", source.file))?,
+        }
+    }
+    let _ = fs::remove_dir(directory);
+    Ok(())
+}
+
+pub(crate) fn uninstall() -> Result<(), String> {
+    if STATE.load(Ordering::Acquire) == RUNNING {
+        return Err("正在下载，暂时不能卸载".into());
+    }
+    remove_models(&directory().map_err(|_| "无法找到 ocr 文件夹")?)?;
+    STATE.store(0, Ordering::Release);
+    Ok(())
+}
+
+/// Removes files that were still loaded when the models were uninstalled.
+pub(crate) fn cleanup() {
+    let Ok(directory) = directory() else { return };
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "old") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let _ = fs::remove_dir(&directory);
+}
+
 pub(crate) extern "C" fn start() -> bool {
     if STATE
         .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {

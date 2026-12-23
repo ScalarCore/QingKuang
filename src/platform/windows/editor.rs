@@ -18,7 +18,6 @@ use windows_sys::{
 };
 
 pub(super) const TEXT: i32 = 6;
-const MOSAIC: i32 = 5;
 const PALETTE: [u32; 6] = [
     0x003f_3ff5,
     0x0000_aaff,
@@ -350,9 +349,22 @@ pub(super) fn buffer_target(image: &Bitmap) -> Target {
     }
 }
 
+struct CoverColorUndo {
+    depth: usize,
+    index: usize,
+    before: u32,
+    previous_default: u32,
+    previous_choice: Option<u32>,
+}
+
 pub(super) struct Editor {
     pub tool: i32,
     pub color: usize,
+    cover_color: u32,
+    cover_tiled: bool,
+    tile_base: Option<u32>,
+    tile_sample: Option<u32>,
+    cover_undo: Vec<CoverColorUndo>,
     pub selected: i32,
     pub marks: MarkStore,
     pub drawing: bool,
@@ -367,6 +379,11 @@ impl Default for Editor {
         Self {
             tool: 0,
             color: 0,
+            cover_color: PALETTE[PALETTE.len() - 1],
+            cover_tiled: false,
+            tile_base: None,
+            tile_sample: None,
+            cover_undo: Vec::new(),
             selected: -1,
             marks: MarkStore::default(),
             drawing: false,
@@ -384,6 +401,67 @@ impl Editor {
     }
     pub fn color(&self) -> u32 {
         PALETTE[self.color]
+    }
+    pub fn cover_paint(&self) -> u32 {
+        self.mark(self.selected)
+            .filter(|m| m.tool == COVER)
+            .map(|m| m.color)
+            .or(self.tile_base)
+            .unwrap_or(self.cover_color)
+    }
+    pub fn swatch(&self) -> usize {
+        if self.tool != COVER {
+            return self.color;
+        }
+        self.mark(self.selected)
+            .filter(|m| m.tool == COVER)
+            .map(|m| m.color)
+            .or(self.tile_base)
+            .and_then(|color| PALETTE.iter().position(|&c| c == color))
+            .unwrap_or(PALETTE.len())
+    }
+    /// A palette color stays until it is clicked again or the tool is left.
+    fn choose_cover_color(&mut self, color: u32) {
+        let selected = self.mark(self.selected).is_some_and(|m| m.tool == COVER);
+        if !selected && self.tile_base == Some(color) {
+            self.tile_base = None;
+            return;
+        }
+        self.change_cover_color(color);
+        self.tile_base = Some(color);
+    }
+    fn colorref(pixel: u32) -> u32 {
+        let [b, g, r, _] = pixel.to_le_bytes();
+        u32::from_le_bytes([r, g, b, 0])
+    }
+    pub fn needs_tile_color(&self) -> bool {
+        self.tool == COVER && self.tile_base.is_none() && !self.drawing && !self.editing()
+    }
+    /// Color of the block under the press that starts a cover or mosaic. A
+    /// palette choice (`tile_base`) wins over it.
+    pub fn sample_tile_color(&mut self, pixel: Option<u32>) {
+        self.tile_sample = pixel.map(Self::colorref);
+    }
+    pub fn reset_cover_mode(&mut self) {
+        self.cover_tiled = false;
+        self.tile_base = None;
+    }
+    fn change_cover_color(&mut self, paint: u32) {
+        let index = self.selected as usize;
+        let depth = self.marks.0.len();
+        if let Some(mark) = self.marks.0.get_mut(index).filter(|m| m.tool == COVER) {
+            if mark.color != paint {
+                self.cover_undo.push(CoverColorUndo {
+                    depth,
+                    index,
+                    before: mark.color,
+                    previous_default: self.cover_color,
+                    previous_choice: self.tile_base,
+                });
+                mark.color = paint;
+            }
+        }
+        self.cover_color = paint;
     }
     pub fn mark(&self, index: i32) -> Option<&StoredMark> {
         self.marks.0.get(index as usize)
@@ -415,7 +493,14 @@ impl Editor {
         let handle = self
             .handle(client, zoom, scale(9, dpi))
             .map_or(-1, |(_, h)| h);
-        let color = self.color();
+        let tiled = self.tool == COVER && self.cover_tiled;
+        let color = if self.tool == COVER {
+            self.tile_base
+                .or(self.tile_sample)
+                .unwrap_or(self.cover_color)
+        } else {
+            self.color()
+        };
         let result = qk_mark_store_press(
             &mut self.marks,
             p,
@@ -423,12 +508,20 @@ impl Editor {
             handle,
             self.tool,
             color,
-            tool_size(self.tool),
+            if tiled {
+                COVER_TILED
+            } else {
+                tool_size(self.tool)
+            },
             tolerance,
             inside,
         );
         self.selected = result.index;
         self.drawing = result.action == MarkPressAction::StartDrawing;
+        if self.drawing && self.tool == COVER {
+            // The toolbar icon shows the color in use.
+            self.cover_color = color;
+        }
         result
     }
     pub fn drag(&mut self, p: POINT, limits: Option<&RECT>, shift: bool) -> RECT {
@@ -461,6 +554,17 @@ impl Editor {
         self.text.end_gesture();
     }
     pub fn undo(&mut self) {
+        if self
+            .cover_undo
+            .last()
+            .is_some_and(|change| change.depth == self.marks.0.len())
+        {
+            let change = self.cover_undo.pop().unwrap();
+            self.marks.0[change.index].color = change.before;
+            self.cover_color = change.previous_default;
+            self.tile_base = change.previous_choice;
+            return;
+        }
         self.marks.0.pop();
         if self.mark(self.selected).is_none() {
             self.selected = -1;
@@ -470,11 +574,32 @@ impl Editor {
         if self.mark(self.selected).is_none() {
             return false;
         }
-        self.marks.0.remove(self.selected as usize);
+        self.remove_mark(self.selected as usize);
         self.selected = -1;
         true
     }
+    fn remove_mark(&mut self, index: usize) -> StoredMark {
+        self.cover_undo.retain_mut(|edit| {
+            if edit.index == index {
+                return false;
+            }
+            if edit.index > index {
+                edit.index -= 1;
+            }
+            if edit.depth > index {
+                edit.depth -= 1;
+            }
+            true
+        });
+        self.marks.0.remove(index)
+    }
+    pub fn clear_marks(&mut self) {
+        self.cover_undo.clear();
+        self.marks.0.clear();
+        self.selected = -1;
+    }
     pub fn toggle(&mut self, tool: i32) {
+        self.reset_cover_mode();
         self.tool = if self.tool == tool { 0 } else { tool };
     }
     pub fn commit_text(&mut self, hwnd: HWND, dc: HDC, save: bool) {
@@ -521,7 +646,7 @@ impl Editor {
                 click,
             )
         };
-        let mark = self.marks.0.remove(index);
+        let mark = self.remove_mark(index);
         self.color = PALETTE
             .iter()
             .position(|&color| color == mark.color)
@@ -557,17 +682,26 @@ impl Editor {
                     }
                 }
             }
+            COVER_PATTERN if self.tool == COVER && !self.drawing && !self.editing() => {
+                let on = !self.cover_tiled;
+                self.reset_cover_mode();
+                self.cover_tiled = on;
+            }
             10..=15 => {
-                self.color = (value - 10) as usize;
-                if !self.text.active() {
-                    let color = self.color();
-                    if let Some(mark) = self
-                        .marks
-                        .0
-                        .get_mut(self.selected as usize)
-                        .filter(|m| m.tool != MOSAIC)
-                    {
-                        mark.color = color;
+                let slot = (value - 10) as usize;
+                if self.tool == COVER {
+                    self.choose_cover_color(PALETTE[slot]);
+                } else {
+                    self.color = slot;
+                    if !self.text.active() {
+                        if let Some(mark) = self
+                            .marks
+                            .0
+                            .get_mut(self.selected as usize)
+                            .filter(|m| m.tool != COVER)
+                        {
+                            mark.color = PALETTE[slot];
+                        }
                     }
                 }
             }
@@ -600,12 +734,14 @@ impl Editor {
     }
     pub fn crop(&self, image: &Bitmap, r: RECT) -> Option<Bitmap> {
         let mut out = Bitmap::default();
+        self.crop_into(image, r, &mut out).then_some(out)
+    }
+    pub fn crop_into(&self, image: &Bitmap, r: RECT, out: &mut Bitmap) -> bool {
         let dims = size(r);
-        if !out.make(dims.cx, dims.cy) {
-            return None;
-        }
-        unsafe { qk_mark_store_crop(&self.marks, image.dc, source(image), out.dc, out.pixels, r) }
-            .then_some(out)
+        out.make(dims.cx, dims.cy)
+            && unsafe {
+                qk_mark_store_crop(&self.marks, image.dc, source(image), out.dc, out.pixels, r)
+            }
     }
     fn handles(&self, zoom: f64) -> Option<(i32, [POINT; 8], usize, RECT)> {
         let mark = self.mark(self.selected)?;
@@ -651,7 +787,7 @@ impl Editor {
     }
     pub fn paint_handles(&self, dc: HDC, zoom: f64, dpi: u32) {
         if let Some((tool, points, n, guide)) = self.handles(zoom) {
-            let guide = if matches!(tool, 2 | MOSAIC) {
+            let guide = if matches!(tool, 2 | COVER) {
                 &guide as *const RECT
             } else {
                 ptr::null()
@@ -664,7 +800,15 @@ impl Editor {
     pub fn paint_text(&mut self, dc: HDC, zoom: f64, dpi: u32) {
         self.text.draw(dc, zoom, self.color(), dpi);
     }
-    pub fn paint_bars(&self, target: &Target, buttons: &[Button], dpi: u32, main: bool, sub: bool) {
+    pub fn paint_bars(
+        &self,
+        target: &Target,
+        buttons: &[Button],
+        dpi: u32,
+        main: bool,
+        sub: bool,
+        can_pick: bool,
+    ) {
         if main && !empty(self.main) {
             unsafe {
                 qk_main_toolbar(
@@ -675,6 +819,7 @@ impl Editor {
                     self.hover_main,
                     self.tool,
                     !self.marks.0.is_empty(),
+                    self.cover_paint(),
                     dpi,
                 );
             }
@@ -684,8 +829,16 @@ impl Editor {
                 target,
                 self.sub,
                 self.tool,
-                tool_size(self.tool),
-                self.color as i32,
+                if self.tool == COVER {
+                    if !can_pick {
+                        -1
+                    } else {
+                        i32::from(self.cover_tiled)
+                    }
+                } else {
+                    tool_size(self.tool)
+                },
+                self.swatch() as i32,
                 self.hover_sub,
                 dpi,
             );

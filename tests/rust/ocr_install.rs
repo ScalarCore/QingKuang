@@ -57,3 +57,21 @@ fn wheel_extraction_checks_the_named_member_and_does_not_extract_other_entries()
     .is_err());
     assert!(extract(wheel.path(), &dir, &Member { size: 0, ..member }).is_err());
 }
+
+#[test]
+fn uninstall_removes_only_the_model_files() {
+    let root = std::env::temp_dir().join(format!("qk-ocr-uninstall-{}", std::process::id()));
+    let ocr = root.join("ocr");
+    fs::create_dir_all(&ocr).unwrap();
+    for source in &SOURCES {
+        fs::write(ocr.join(source.file), b"x").unwrap();
+    }
+    fs::write(ocr.join("notes.txt"), b"keep").unwrap();
+    remove_models(&ocr).unwrap();
+    assert!(SOURCES.iter().all(|s| !ocr.join(s.file).exists()));
+    assert!(ocr.join("notes.txt").exists());
+    fs::remove_file(ocr.join("notes.txt")).unwrap();
+    remove_models(&ocr).unwrap();
+    assert!(!ocr.exists());
+    fs::remove_dir(root).unwrap();
+}

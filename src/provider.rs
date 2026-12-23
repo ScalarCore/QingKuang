@@ -7,16 +7,25 @@ pub enum Provider {
     Qwen,
     SiliconFlow,
     Custom,
+    Google,
+    Microsoft,
 }
 
 impl Provider {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::DeepSeek,
         Self::OpenAI,
         Self::Qwen,
         Self::SiliconFlow,
         Self::Custom,
+        Self::Google,
+        Self::Microsoft,
     ];
+
+    /// Keyless web translators rather than Chat Completions services.
+    pub fn free(self) -> bool {
+        matches!(self, Self::Google | Self::Microsoft)
+    }
 
     pub fn from_code(code: &str) -> Self {
         Self::parse(code).unwrap_or_default()
@@ -79,6 +88,24 @@ impl Provider {
                 "custom_model",
                 "QINGKUANG_CUSTOM_API_KEY",
             ],
+            Self::Google => [
+                "google",
+                "Google (Free)",
+                "https://clients5.google.com/translate_a/t",
+                "",
+                "google_api_key",
+                "google_model",
+                "QINGKUANG_GOOGLE_KEY",
+            ],
+            Self::Microsoft => [
+                "microsoft",
+                "Microsoft (Free)",
+                "https://edge.microsoft.com/translate/translatetext",
+                "",
+                "microsoft_api_key",
+                "microsoft_model",
+                "QINGKUANG_MICROSOFT_KEY",
+            ],
         }
     }
 
@@ -112,6 +139,9 @@ impl Provider {
         };
         if !valid_base_url(root) {
             return None;
+        }
+        if self.free() {
+            return Some(root.into());
         }
         let root = root.trim_end_matches('/');
         Some(if root.ends_with("/chat/completions") {
@@ -166,7 +196,9 @@ mod tests {
                 assert_ne!(p.env_key(), other.env_key());
                 assert_ne!(p.model_field(), other.model_field());
             }
-            if p != Provider::Custom {
+            if p.free() {
+                assert_eq!(p.endpoint("").unwrap(), p.base_url());
+            } else if p != Provider::Custom {
                 assert_eq!(
                     p.endpoint("https://unrelated.test").unwrap(),
                     format!("{}/chat/completions", p.base_url())

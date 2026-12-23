@@ -134,7 +134,15 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind("key_ellipse", "2", "椭圆", "Ellipse", EDIT, Command(2)),
     bind("key_arrow", "3", "箭头", "Arrow", EDIT, Command(3)),
     bind("key_pen", "4", "画笔", "Brush", EDIT, Command(4)),
-    bind("key_mosaic", "5", "马赛克", "Pixelate", EDIT, Command(5)),
+    // Keep the previous settings key so customised shortcuts still work.
+    bind(
+        "key_mosaic",
+        "5",
+        "色块遮盖",
+        "Solid cover",
+        EDIT,
+        Command(5),
+    ),
     bind("key_text", "6", "文字", "Text", EDIT, Command(6)),
     bind("key_undo", "Ctrl+Z", "撤销", "Undo", EDIT, Command(7)),
     bind(
@@ -328,6 +336,7 @@ pub(crate) fn resolve(vk: usize, context: u8) -> Option<Action> {
         .zip(keys.iter())
         .find(|(b, k)| {
             b.action != Command(19)
+                && !matches!(b.action, Command(c) if !super::settings::command_enabled(c))
                 && b.context & context != 0
                 && k.vk != 0
                 && k.vk as usize == vk
@@ -347,11 +356,17 @@ pub(crate) fn label(action: Action) -> String {
 pub(crate) fn tooltip(cmd: u32) -> Option<String> {
     let b = BINDINGS.iter().find(|b| b.action == Command(cmd))?;
     let name = super::settings::tr(b.zh, b.en);
-    let mut hints = vec![label(b.action)];
+    // Copy has several triggers; listing them all made the hint too wide.
     if cmd == 11 {
-        hints.push(label(Confirm));
-        hints.push(super::settings::tr("双击", "Double click").into());
+        let name = super::settings::tr("复制", "Copy");
+        let key = label(Confirm);
+        return Some(if key.is_empty() {
+            name.into()
+        } else {
+            format!("{name} ({key})")
+        });
     }
+    let mut hints = vec![label(b.action)];
     if cmd == 9 {
         hints.push(super::settings::tr("中键", "Middle click").into());
     }
@@ -378,7 +393,14 @@ pub(crate) fn toggle_hint(status: &str) -> String {
 }
 
 #[cfg(test)]
-pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Tests that change the shortcuts run one after another. A failed one does not stop the rest.
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

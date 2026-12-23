@@ -3,6 +3,7 @@ use crate::{
     ffi::Wide,
     ocr_models,
     provider::Provider,
+    secret,
     settings::{self, Hotkey},
     settings_ui::{Language, OcrStatus, Preferences, SettingsBackend},
 };
@@ -37,6 +38,7 @@ fn register(controller: HWND, id: i32, key: Hotkey) -> bool {
 pub(crate) extern "C" fn qk_register_hotkeys(controller: HWND) {
     let cfg = settings::read();
     shortcuts::initialize(&cfg);
+    settings::set_hidden_features(settings::hidden_features(&cfg));
     settings::set_language(Language::from_code(settings::lookup(&cfg, "language")));
     let capture = settings::lookup(&cfg, "capture_hotkey");
     let pin = settings::lookup(&cfg, "pin_hotkey");
@@ -111,7 +113,7 @@ fn swap_hotkeys(controller: HWND, proposed: [Hotkey; 2]) -> Result<(), Hotkey> {
 }
 
 pub(super) struct WindowsSettings {
-    controller: HWND,
+    pub(super) controller: HWND,
     ocr: Ocr,
 }
 
@@ -126,7 +128,8 @@ impl SettingsBackend for WindowsSettings {
             local_keys: shortcuts::load(&cfg),
             shortcuts: HOTKEYS.get().map(settings::hotkey_label),
             autostart: settings::qk_autostart(),
-            api_key: settings::lookup(&cfg, provider.key_field()).into(),
+            hidden: settings::hidden_features(&cfg),
+            api_key: secret::reveal(settings::lookup(&cfg, provider.key_field())),
             model: settings::lookup(&cfg, provider.model_field()).into(),
         }
     }
@@ -134,7 +137,7 @@ impl SettingsBackend for WindowsSettings {
     fn credentials(&self, provider: Provider) -> (String, String) {
         let cfg = settings::read();
         (
-            settings::lookup(&cfg, provider.key_field()).into(),
+            secret::reveal(settings::lookup(&cfg, provider.key_field())),
             settings::lookup(&cfg, provider.model_field()).into(),
         )
     }
@@ -163,12 +166,22 @@ impl SettingsBackend for WindowsSettings {
                 format!("快捷键 {label} 已被其他程序占用，请换一个。")
             }
         })?;
+        let Some(key) = secret::protect(&prefs.api_key) else {
+            let _ = swap_hotkeys(self.controller, old);
+            return Err(prefs
+                .language
+                .text(
+                    "无法加密 API Key，设置未保存。",
+                    "Could not encrypt the API key.",
+                )
+                .into());
+        };
         let mut entries = vec![
             ("provider".into(), prefs.provider.code().into()),
             ("language".into(), prefs.language.code().into()),
             ("capture_hotkey".into(), settings::hotkey_label(capture)),
             ("pin_hotkey".into(), settings::hotkey_label(pin)),
-            (prefs.provider.key_field().into(), prefs.api_key.clone()),
+            (prefs.provider.key_field().into(), key),
             (prefs.provider.model_field().into(), prefs.model.clone()),
         ];
         if prefs.provider == Provider::Custom {
@@ -179,6 +192,12 @@ impl SettingsBackend for WindowsSettings {
                 .iter()
                 .zip(&prefs.local_keys)
                 .map(|(b, k)| (b.id.into(), k.clone())),
+        );
+        entries.extend(
+            settings::FEATURES
+                .iter()
+                .zip(prefs.hidden)
+                .map(|(f, hidden)| (f.1.into(), if hidden { "0" } else { "1" }.into())),
         );
         if !settings::save(&entries) {
             let _ = swap_hotkeys(self.controller, old);
@@ -191,6 +210,7 @@ impl SettingsBackend for WindowsSettings {
             ));
         }
         shortcuts::install(keys);
+        settings::set_hidden_features(prefs.hidden);
         settings::set_language(prefs.language);
         if prefs.autostart != settings::qk_autostart() {
             settings::qk_set_autostart(prefs.autostart);
@@ -221,6 +241,11 @@ impl SettingsBackend for WindowsSettings {
     fn start_ocr_download(&self) {
         (self.ocr.start)();
     }
+
+    fn uninstall_ocr(&self) -> Result<(), String> {
+        crate::ppocr::release();
+        ocr_models::uninstall()
+    }
 }
 
 #[no_mangle]
@@ -243,6 +268,12 @@ extern "C" fn qk_open_settings_with(instance: HINSTANCE, controller: HWND, ocr: 
     super::settings_host::open(instance, WindowsSettings { controller, ocr });
 }
 
+/// Used when translation is requested before a key has been entered.
+pub(crate) fn open_translation_settings(instance: HINSTANCE, controller: HWND) {
+    qk_open_settings(instance, controller);
+    super::settings_host::show_translation();
+}
+
 #[no_mangle]
 pub(crate) extern "C" fn qk_close_settings() {
     super::settings_host::close();
@@ -250,4 +281,8 @@ pub(crate) extern "C" fn qk_close_settings() {
 
 pub(crate) fn record_global_shortcut(pin: bool) -> bool {
     super::settings_host::record_global_shortcut(active_label(pin))
+}
+
+pub(crate) fn handle_message(msg: &MSG) -> bool {
+    super::settings_host::handle_message(msg)
 }

@@ -1,24 +1,27 @@
-# 随包声明核验（Windows GNU x64）
+# 第三方许可说明（Windows GNU x64）
 
-把 [NOTICES.txt](NOTICES.txt) 与项目 LICENSE 一起放进发布包，勿打包整个工作区。这里不替项目选择许可。清单覆盖本次 Cargo 解析的 85 个第三方包，含构建期依赖，不代表这些包全部链接进主程序。原文按相同内容合并，统一换行并去除行末空白。
+发布时把 [NOTICES.txt](NOTICES.txt) 和项目 [LICENSE](../../LICENSE) 与 `QingKuang.exe` 放在一起。清单由脚本生成，不要手工修改。
 
-- 依赖来源：以 Cargo.lock 为准。注册表包缺少根目录许可文本时，使用包中 .cargo_vcs_info.json 指向的固定提交，原始网址列在对应声明中（AccessKit、egui、egui_software_backend、profiling）。OR 选项只列一份可选文本；保留原始许可表达式。没有添加上游未声明的作者。
-- Windows 字体：关闭 egui 默认字体，使用空字体集，在运行时读取 Segoe UI、微软雅黑等中文字体和 Segoe UI Symbol，不随包复制。对 3,998,208 字节的候选程序逐一检索 epaint_default_fonts 0.34.3 的四个 TTF；仅匹配到 Ubuntu-Light.ttf（361,676 字节，声明 17），作为内置回退。署名来自字体 name 表，许可来自 fonts/UFL.txt。
-- 源码依赖：Hack、Noto Emoji、emoji-icon 仍存在于上游包，未嵌入此 Windows 程序。保留标明来源的声明 16、18、19 仅作参考。包级许可表达式不等同于分发字体清单。
-- 生成表：unicode-ident 的 src/tables.rs 标注由 UCD 生成，附 LICENSE-UNICODE；unicode-segmentation 附 COPYRIGHT 和 src/tables.rs 文件头。软件包与生成数据的声明分别保留。
-- OCR：ort-sys 绑定已列入；另行下载的 ONNX Runtime DLL、检测模型、识别模型及字典未纳入。若改成预装或镜像，须单独核对并提交对应版本的许可、第三方声明和模型来源，见[发布检查](../open-source-release.md)。
+## 清单包含什么
 
-每次改目标、依赖、功能开关或字体后，按最终构建重核。以下从仓库根目录执行，只验证依赖清单是否过期，不替代逐文件审查：
+- **Rust 依赖包**：只列编进 `QingKuang.exe` 的包，附各包自带的许可原文。提供多种许可的包保留原始许可表达式，附其中一份原文（有 MIT 时用 MIT）。
+- **Rust 标准库**：包括随它编译的小型库、来自 LLVM 的部分和 Unicode 数据表。
+- **GNU 工具链运行库**：MinGW-w64 启动代码，以及 libgcc 的异常处理支持。libgcc 适用 GCC 运行库例外条款，不影响本项目使用 MIT 许可。
+- **仅构建时使用的包**：只列名称，它们不在程序里。
 
-~~~powershell
-$meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-gnu | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
-$actual = $meta.packages | Where-Object source | ForEach-Object { "$($_.name) $($_.version) | $($_.license)" }
-$notices = Get-Content -Encoding UTF8 docs/third-party/NOTICES.txt
-$listed = $notices | Where-Object { $_ -match '^[A-Za-z0-9_-]+ [0-9][^ ]* \| .+ \| [0-9, ]+$' } | ForEach-Object { $_ -replace ' \| [0-9, ]+$','' }
-Compare-Object $actual $listed
-~~~
+## 没有随程序分发的内容
 
-无输出表示包名、版本和许可表达式一致。仍须核对最终二进制、工具链运行库及单独附带的文件。不要把此 Windows 清单直接作为其他平台的发布声明。
+- **识别组件**：ONNX Runtime（MIT）和 PP-OCRv5 模型、字典（Apache-2.0）由用户在设置里自行下载。如果以后改成随包附带或自建镜像，必须另附它们各自的许可和第三方声明。
+- **字体**：使用 Windows 已安装的字体，程序里没有嵌入字体。
 
-核验样本 SHA-256：932607c57b89f968dbd7e440c8b76135f6b23581fe79a6f3a96a3d03afd073a8。换包后须重新核对，不能用样本摘要代替正式发布摘要。
+## 重新生成
+
+修改 `Cargo.lock`、依赖功能开关或升级 Rust 工具链后，在 PowerShell 7 里运行。`-MingwLicense` 指向 MinGW-w64 的许可文件，Zig 自带一份：
+
+```powershell
+.\tools\third-party-notices.ps1 -MingwLicense 'C:\zig\lib\libc\mingw\COPYING'
+```
+
+加 `-Check` 只核对、不写入；清单过期时会报错。清单里包含标准库版本，所以换一个 Rust 版本也会提示过期，重新生成即可。
+
+如果把别人的源码直接复制进本项目，脚本查不到，需要手工补充声明。
