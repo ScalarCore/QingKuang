@@ -1,6 +1,10 @@
 # QingKuang
 
-[简体中文](README.md) · [Releases](https://github.com/ScalarCore/QingKuang/releases) · [MIT license](LICENSE)
+**A roughly 1.1 MB Windows screenshot tool: capture, pin, scroll, OCR, translate in place, and record — all in one frame.**
+
+[⬇ Download the latest release](https://github.com/ScalarCore/QingKuang/releases/latest) · [简体中文](README.md) · [MIT license](LICENSE)
+
+> Windows x64 · No installer · Single-file app · 660 KB download · Screenshots stay in memory by default
 
 Press **Ctrl+Shift+A** and select a region. Press **Enter** to copy it, **T** to pin it above your work, or **V** to record a video. You can annotate while recording.
 
@@ -10,11 +14,11 @@ The main features in 43 seconds (with sound, captions in Chinese):
 
 https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
 
-QingKuang is a Windows x64 screen capture utility written in Rust by [ScalarCore](https://github.com/ScalarCore). The program is about 1.1 MB and uses native Windows settings controls and system fonts. Optional OCR models are separate.
+QingKuang is written in Rust and uses native Windows settings controls and system fonts. OCR runs locally, and the enhanced recognition model is an optional download.
 
 ## Getting started
 
-Run `QingKuang.exe` in a writable folder. The app lives in the notification area. Right-click its icon for Settings, language, hotkeys and startup options. If the release page has no binaries yet, build from source below.
+Download the [latest release](https://github.com/ScalarCore/QingKuang/releases/latest), unzip it, and run `QingKuang.exe` in a writable folder. The app lives in the notification area. Right-click its icon for Settings, language, hotkeys and startup options. If the release page has no binaries yet, build from source below.
 
 | Task | Default controls |
 | --- | --- |
