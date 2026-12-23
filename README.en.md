@@ -8,7 +8,7 @@ Press **Ctrl+Shift+A** and select a region. Press **Enter** to copy it, **T** to
 
 The main features in 43 seconds (with sound, captions in Chinese):
 
-https://github.com/user-attachments/assets/1bfabaaa-bc55-47af-afb9-03ac06f7c20b
+https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
 
 QingKuang is a Windows x64 screen capture utility written in Rust by [ScalarCore](https://github.com/ScalarCore). The program is about 1.1 MB and uses native Windows settings controls and system fonts. Optional OCR models are separate.
 

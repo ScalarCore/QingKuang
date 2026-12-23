@@ -8,7 +8,7 @@
 
 43 秒看完主要功能（有声音）：
 
-https://github.com/user-attachments/assets/1bfabaaa-bc55-47af-afb9-03ac06f7c20b
+https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
 
 轻框是 [ScalarCore](https://github.com/ScalarCore) 用 Rust 编写的 Windows x64 截图工具。主程序约 1.1 MB，单文件运行。截图默认只保存在内存中，OCR 在本机进行，增强识别模型可按需下载。
 
