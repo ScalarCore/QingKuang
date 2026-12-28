@@ -2,12 +2,12 @@
 #pragma code_page(65001)
 1 ICON "qingkuang.ico"
 2 ICON "qingping.ico"
-3 ICON "qingcha.ico"
+3 ICON "qingqijian.ico"
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 0,1,3,0
-PRODUCTVERSION 0,1,3,0
+FILEVERSION 0,1,4,0
+PRODUCTVERSION 0,1,4,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -17,12 +17,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "NerionX"
       VALUE "FileDescription", "轻框截图 · NerionX"
-      VALUE "FileVersion", "0.1.3.0"
+      VALUE "FileVersion", "0.1.4.0"
       VALUE "InternalName", "QingKuang"
       VALUE "LegalCopyright", "© 2026 QingKuang contributors · MIT"
       VALUE "OriginalFilename", "QingKuang.exe"
       VALUE "ProductName", "轻框截图"
-      VALUE "ProductVersion", "0.1.3"
+      VALUE "ProductVersion", "0.1.4"
       VALUE "Comments", "https://nerionx.com/"
     END
   END

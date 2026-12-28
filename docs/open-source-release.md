@@ -1,14 +1,14 @@
-# 轻框 0.1.3 发布检查
+# 轻框 0.1.4 发布检查
 
-**源码和可执行文件分开发布。** 打包时只使用核验过的文件。这里的大小适用于 Windows x64 的 0.1.3 版。[下载页面](https://github.com/ScalarCore/QingKuang/releases/tag/v0.1.3)列出了实际文件大小和 SHA-256。
+**源码和可执行文件分开发布。** 打包时只使用核验过的文件。这里的大小适用于 Windows x64 的 0.1.4 版。[下载页面](https://github.com/ScalarCore/QingKuang/releases/tag/v0.1.4)列出了实际文件大小和 SHA-256。
 
 ## Windows 体积基线
 
 | 文件 | 字节 | 分发方式 |
 | --- | ---: | --- |
-| QingKuang.exe | 1,197,056 | 主程序，保留系统 OCR 回退 |
-| QingKuang-0.1.3-Setup-x64.exe | 635,429 | 当前用户安装 |
-| QingKuang-0.1.3-win-x64.zip | 649,860 | 便携版 |
+| QingKuang.exe | 1,196,544 | 主程序，保留系统 OCR 回退 |
+| QingKuang-0.1.4-Setup-x64.exe | 635,553 | 当前用户安装 |
+| QingKuang-0.1.4-win-x64.zip | 649,791 | 便携版 |
 | onnxruntime.dll | 14,855,240 | 按需下载 |
 | det.onnx | 4,819,576 | 按需下载 |
 | rec.onnx | 16,631,306 | 按需下载 |

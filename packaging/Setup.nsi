@@ -30,7 +30,7 @@ VIAddVersionKey "LegalCopyright" "© 2026 QingKuang contributors · MIT"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "轻框截图已安装"
-!define MUI_FINISHPAGE_TEXT "启动后，单击系统托盘中的轻框图标即可截图。右键图标可更改快捷键，或打开「更多工具」查看轻屏护眼和轻察。"
+!define MUI_FINISHPAGE_TEXT "启动后，单击系统托盘中的轻框图标即可截图。右键图标可更改快捷键，或打开「更多工具」查看轻屏护眼和轻启键。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\QingKuang.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "启动轻框截图"
 !define MUI_FINISHPAGE_LINK "NerionX   ${HOME}"

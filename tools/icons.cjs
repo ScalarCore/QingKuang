@@ -27,5 +27,5 @@ async function icon(name, source, sizes) {
 Promise.all([
   icon('qingkuang', 'qingkuang.svg', [16, 20, 24, 32, 48, 64, 256]),
   icon('qingping', 'qingping.png', [48]),
-  icon('qingcha', 'qingcha.svg', [48]),
+  icon('qingqijian', 'qingqijian.png', [48]),
 ]).catch(error => { console.error(error); process.exitCode = 1 })

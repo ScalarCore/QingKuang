@@ -2,7 +2,7 @@
 
 **Screen capture, OCR, translation and recording in a 1.1 MB executable.** About 660 KB to download. Free, open source, and built in Rust for Windows x64.
 
-[Windows installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-win-x64.zip) · [Releases and hashes](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/) · [简体中文](README.md)
+[Windows installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [Releases and hashes](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/) · [简体中文](README.md)
 
 Press **`Ctrl + Shift + A`** and drag. **`Enter`** copies the result. Press **`T`** to pin it beside your notes or **`V`** to record just that region.
 

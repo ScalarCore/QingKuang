@@ -49,11 +49,11 @@ const UPDATE: i32 = 66;
 const WEBSITE: i32 = 67;
 const TOOLS: i32 = 68;
 const QINGPING: i32 = 69;
-const QINGCHA: i32 = 73;
+const QINGQIJIAN: i32 = 73;
 const PING_NAME: i32 = 74;
 const PING_INFO: i32 = 75;
-const CHA_NAME: i32 = 76;
-const CHA_INFO: i32 = 77;
+const QI_NAME: i32 = 76;
+const QI_INFO: i32 = 77;
 const PRODUCT_SITE: i32 = 78;
 const TABS: i32 = 60;
 /// Checked while text recognition, translation and recording are shown.
@@ -158,9 +158,9 @@ struct Look {
 fn ink(id: i32) -> Ink {
     match id {
         54 => Ink::Title,
-        30 | 33 | 38 | 39 | 48 | 58 | 64 | PING_NAME | CHA_NAME => Ink::Heading,
+        30 | 33 | 38 | 39 | 48 | 58 | 64 | PING_NAME | QI_NAME => Ink::Heading,
         50..=53 | 57 => Ink::Group,
-        36 | 37 | 44 | 49 | 55 | PING_INFO | CHA_INFO => Ink::Hint,
+        36 | 37 | 44 | 49 | 55 | PING_INFO | QI_INFO => Ink::Hint,
         _ => Ink::Normal,
     }
 }
@@ -294,9 +294,9 @@ fn layout() -> Vec<Spec> {
         spec(PING_NAME, label, 0, ABOUT, [74, 248, 286, 20]),
         spec(PING_INFO, label, 0, ABOUT, [74, 270, 298, 20]),
         spec(QINGPING, button, push, ABOUT, [374, 254, 122, 30]),
-        spec(CHA_NAME, label, 0, ABOUT, [74, 306, 286, 20]),
-        spec(CHA_INFO, label, 0, ABOUT, [74, 328, 298, 20]),
-        spec(QINGCHA, button, push, ABOUT, [374, 312, 122, 30]),
+        spec(QI_NAME, label, 0, ABOUT, [74, 306, 286, 20]),
+        spec(QI_INFO, label, 0, ABOUT, [74, 328, 298, 20]),
+        spec(QINGQIJIAN, button, push, ABOUT, [374, 312, 122, 30]),
         spec(58, label, 0, ABOUT, [24, 365, 472, 22]),
         spec(59, label, 0, ABOUT, [24, 393, 472, 44]),
         spec(64, label, 0, ABOUT, [24, 451, 472, 22]),
@@ -479,9 +479,9 @@ impl Form {
             (PING_NAME, "轻屏护眼", "QingPing"),
             (PING_INFO, "跟随日出日落，自动调节屏幕色温与亮度。", "Adjust warmth and brightness with daylight."),
             (QINGPING, "产品官网 ↗", "Website ↗"),
-            (CHA_NAME, "轻察任务管理器", "QingCha Task Manager"),
-            (CHA_INFO, "查看进程和资源占用，管理开机启动项。", "Check resource use and manage startup apps."),
-            (QINGCHA, "功能介绍", "Learn more"),
+            (QI_NAME, "轻启键", "QingQiJian"),
+            (QI_INFO, "按 Alt + Q 搜索应用和本机文件。", "Press Alt + Q to find apps and files."),
+            (QINGQIJIAN, "产品官网 ↗", "Website ↗"),
             (58, "隐私", "Privacy"),
             (
                 59,
@@ -811,18 +811,6 @@ pub(super) fn show_tools() {
     });
 }
 
-// QingCha is distributed separately. Keep the overview local until its site is live.
-unsafe fn about_qingcha(h: HWND) {
-    let lang = FORM.with(|cell| cell.borrow().as_ref().map(|f| f.ui.draft.language));
-    if let Some(lang) = lang {
-        let title = wide(lang.text("轻察任务管理器 · NerionX", "QingCha · NerionX"));
-        let info = wide(lang.text(
-            "轻察任务管理器   ·   Windows x64   ·   免费\n\n电脑变慢时，按 CPU 或内存占用查看进程，找出占用资源的程序。还可以查看网络连接、历史记录和服务，管理开机启动项。\n\n轻察单独提供，未随轻框安装。",
-            "QingCha Task Manager   ·   Windows x64   ·   Free\n\nSort processes by CPU or memory use to see what is slowing down your PC. Inspect connections, history and services, or manage startup apps.\n\nQingCha is distributed separately.",
-        ));
-        MessageBoxW(h, info.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
-    }
-}
 pub(super) fn show_translation() {
     with_form(|f| {
         f.tab = OCR;
@@ -923,7 +911,7 @@ unsafe fn draw_button(item: &DRAWITEMSTRUCT) {
         };
         if primary {
             color = WHITE;
-        } else if matches!(id, PRODUCT_SITE | WEBSITE | QINGPING | QINGCHA | TOOLS) {
+        } else if matches!(id, PRODUCT_SITE | WEBSITE | QINGPING | QINGQIJIAN | TOOLS) {
             color = ACCENT;
         }
         let pen = CreatePen(PS_SOLID, 1, edge);
@@ -1123,8 +1111,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, wp: usize, lp: isize) -> 
             let (id, notice) = ((wp & 65535) as i32, (wp >> 16) as u32);
             if id == UNINSTALL && notice == BN_CLICKED {
                 confirm_uninstall(h);
-            } else if id == QINGCHA && notice == BN_CLICKED {
-                about_qingcha(h);
             } else if let (Some(page), BN_CLICKED) = (link(id), notice) {
                 browse(h, page);
             } else if id == UPDATE && notice == BN_CLICKED {
@@ -1219,6 +1205,7 @@ fn link(id: i32) -> Option<&'static str> {
         WEBSITE => Some(HOME_URL),
         PRODUCT_SITE => Some("https://qingkuang.nerionx.com/"),
         TOOLS => Some("https://nerionx.com/#products"),
+        QINGQIJIAN => Some("https://qingqijian.nerionx.com/"),
         QINGPING => Some("https://qingping.nerionx.com/"),
         HOME => Some("https://github.com/ScalarCore/QingKuang"),
         FEEDBACK => Some("https://github.com/ScalarCore/QingKuang/issues"),
@@ -1416,14 +1403,14 @@ mod tests {
             assert_eq!(link(WEBSITE), Some("https://nerionx.com/"));
             assert_eq!(link(TOOLS), Some("https://nerionx.com/#products"));
             assert_eq!(link(QINGPING), Some("https://qingping.nerionx.com/"));
-            assert_eq!(link(QINGCHA), None);
+            assert_eq!(link(QINGQIJIAN), Some("https://qingqijian.nerionx.com/"));
             assert_eq!(link(PRODUCT_SITE), Some("https://qingkuang.nerionx.com/"));
             assert_eq!(read(GetDlgItem(hwnd, PRODUCT_SITE)), "轻框官网 ↗");
-            for id in [PRODUCT_SITE, WEBSITE, TOOLS, QINGPING, QINGCHA, FEEDBACK, UPDATE] {
+            for id in [PRODUCT_SITE, WEBSITE, TOOLS, QINGPING, QINGQIJIAN, FEEDBACK, UPDATE] {
                 assert_ne!(IsWindowVisible(GetDlgItem(hwnd, id)), 0);
             }
             SendMessageW(GetDlgItem(hwnd, TABS), BM_CLICK, 0, 0);
-            assert_eq!(IsWindowVisible(GetDlgItem(hwnd, QINGCHA)), 0);
+            assert_eq!(IsWindowVisible(GetDlgItem(hwnd, QINGQIJIAN)), 0);
 
             let click = |id| {
                 SendMessageW(GetDlgItem(hwnd, id), BM_CLICK, 0, 0);
@@ -1473,7 +1460,7 @@ mod tests {
             show_tools();
             assert_eq!(read(GetDlgItem(reopened, 57)), "More tools");
             assert_eq!(read(GetDlgItem(reopened, PRODUCT_SITE)), "QingKuang ↗");
-            assert_eq!(read(GetDlgItem(reopened, CHA_NAME)), "QingCha Task Manager");
+            assert_eq!(read(GetDlgItem(reopened, QI_NAME)), "QingQiJian");
             assert_eq!(read(GetDlgItem(reopened, OK)), "Save");
             assert_eq!(read(GetDlgItem(reopened, MODEL)), "test-model");
             assert_eq!(read(GetDlgItem(reopened, BIND + color)), "F8");

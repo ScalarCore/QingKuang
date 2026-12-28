@@ -2,7 +2,7 @@
 
 **主程序仅 1.1MB，截图、OCR、翻译、录屏全都有。** 下载包约 660KB。Windows x64，Rust 开发，免费开源。
 
-[下载安装版](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-Setup-x64.exe) · [便携版 ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-win-x64.zip) · [版本与校验](https://github.com/ScalarCore/QingKuang/releases/latest) · [轻框官网](https://qingkuang.nerionx.com/) · [English](README.en.md)
+[下载安装版](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [便携版 ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [版本与校验](https://github.com/ScalarCore/QingKuang/releases/latest) · [轻框官网](https://qingkuang.nerionx.com/) · [English](README.en.md)
 
 按 **`Ctrl + Shift + A`** 框选，按 **`Enter`** 复制。要对照原图写笔记，按 **`T`** 把截图贴在桌面。想演示操作，按 **`V`** 录下选区。
 
@@ -12,7 +12,7 @@
 
 截图默认只在内存中编辑，不自动保存或记录截图历史。OCR 在本机进行，增强模型按需下载。使用翻译时，识别文字会发送给所选服务。
 
-默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，或通过「更多工具」找到轻屏护眼、轻察和 [NerionX](https://nerionx.com/)。
+默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，或通过「更多工具」找到轻屏护眼、轻启键和 [NerionX](https://nerionx.com/)。
 
 [从源码构建](#构建) · [Windows 打包](packaging/README.md) · [MIT 许可](LICENSE)
 
