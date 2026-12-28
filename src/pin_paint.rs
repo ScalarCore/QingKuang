@@ -131,7 +131,11 @@ pub(crate) unsafe extern "C" fn qk_pin_chrome(
         return;
     };
     let g = canvas.ptr();
-    let border = if focused { 0xe63b_82f6 } else { 0xb494_a3b8 };
+    let border = if focused {
+        0xe600_0000 | crate::theme::ACCENT
+    } else {
+        0xb494_a3b8
+    };
     if let Some(pen) = gdi::pen(border, 1.) {
         GdipSetSmoothingMode(g, SmoothingModeNone);
         GdipDrawRectangle(g, pen.ptr(), 0., 0., (w - 1) as f32, (h - 1) as f32);

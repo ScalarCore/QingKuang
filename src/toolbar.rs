@@ -9,10 +9,11 @@ use windows_sys::Win32::{
     Graphics::{Gdi::HDC, GdiPlus::*},
 };
 
-const HOVER: u32 = 0xffea_eef4;
+use crate::theme::{self, opaque};
+const HOVER: u32 = opaque(theme::SURFACE);
 pub(crate) const RECORD_AUDIO_CELL_WIDTH: i32 = 34;
 pub(crate) const COVER_PATTERN: i32 = 17;
-const ACTIVE: u32 = 0xff09_58d9;
+const ACTIVE: u32 = opaque(theme::ACCENT);
 const PALETTE: [u32; 6] = [
     0xfff5_3f3f,
     0xffff_aa00,
@@ -332,7 +333,7 @@ fn panel(g: *mut GpGraphics, r: RECT, radius: f32, shadow: u32) -> Option<()> {
         shadow,
     )?;
     let path = fill_round(g, rect, radius, 0xffff_ffff)?;
-    let border = gdi::pen(0xffc4_cbd6, 1.)?;
+    let border = gdi::pen(opaque(theme::LINE), 1.)?;
     unsafe {
         GdipDrawPath(g, border.ptr(), path.ptr());
     }
@@ -340,7 +341,7 @@ fn panel(g: *mut GpGraphics, r: RECT, radius: f32, shadow: u32) -> Option<()> {
 }
 
 fn separator(g: *mut GpGraphics, x: i32, start: i32, end: i32) -> Option<()> {
-    let pen = gdi::pen(0xffd4_dae2, 1.)?;
+    let pen = gdi::pen(opaque(theme::LINE), 1.)?;
     unsafe {
         GdipDrawLine(g, pen.ptr(), x as f32, start as f32, x as f32, end as f32);
     }
@@ -388,7 +389,7 @@ fn main_bar(
         let disabled = action == 7 && !undo;
         if active || (hovered && !disabled) {
             let color = if active {
-                0xffe0_eeff
+                opaque(theme::SELECTED)
             } else if matches!(action, 10 | 19) {
                 0xfffe_e6e6
             } else {
@@ -409,10 +410,10 @@ fn main_bar(
         let color = match action {
             _ if disabled => 0xffc6_ccd6,
             _ if active => ACTIVE,
-            11 | 16 => 0xff05_9669,
+            11 | 16 => ACTIVE,
             10 | 19 => 0xffdc_2626,
             9 if hovered => ACTIVE,
-            _ => 0xff2a_3242,
+            _ => opaque(theme::INK),
         };
         let tint = match action {
             _ if disabled => 0,

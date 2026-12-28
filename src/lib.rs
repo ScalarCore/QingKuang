@@ -27,6 +27,7 @@ mod stitch;
 mod structure;
 mod text_paint;
 mod text_proxy;
+mod theme;
 mod toolbar;
 mod translate_json;
 mod translation;

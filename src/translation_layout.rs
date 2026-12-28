@@ -1208,5 +1208,8 @@ fn copied_text(group: &Group<'_>) -> Vec<u16> {
 }
 
 #[cfg(test)]
+#[path = "../tests/rust/benchmark.rs"]
+mod benchmark;
+#[cfg(test)]
 #[path = "../tests/rust/translation_layout_cases.rs"]
 mod tests;

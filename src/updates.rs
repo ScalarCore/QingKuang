@@ -81,13 +81,11 @@ pub(crate) fn start(hwnd: HWND, automatic: bool) {
         BUSY.store(false, Ordering::Release);
     }
 }
-/// Opens a page of the project in the browser.
-pub(crate) unsafe fn browse(hwnd: HWND, page: &str) {
-    let url: Vec<_> = format!("https://github.com/ScalarCore/QingKuang{page}")
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    ShellExecuteW(
+pub(crate) const HOME_URL: &str = "https://nerionx.com/";
+/// Only open fixed links on an explicit user action.
+pub(crate) unsafe fn browse(hwnd: HWND, page: &'static str) {
+    let url: Vec<_> = page.encode_utf16().chain([0]).collect();
+    let result = ShellExecuteW(
         hwnd,
         w!("open"),
         url.as_ptr(),
@@ -95,6 +93,14 @@ pub(crate) unsafe fn browse(hwnd: HWND, page: &str) {
         ptr::null(),
         SW_SHOWNORMAL,
     );
+    if (result as isize) <= 32 {
+        let message = format!(
+            "{}\n{page}",
+            tr("无法打开浏览器，请访问", "Open this link in a browser")
+        );
+        let message: Vec<_> = message.encode_utf16().chain([0]).collect();
+        MessageBoxW(hwnd, message.as_ptr(), w!("NerionX"), MB_ICONWARNING);
+    }
 }
 pub(crate) unsafe fn report(hwnd: HWND, status: usize) {
     let msg = match status {
@@ -126,7 +132,10 @@ pub(crate) unsafe fn report(hwnd: HWND, status: usize) {
         MB_ICONINFORMATION | if status == 2 { MB_YESNO } else { MB_OK },
     ) == IDYES
     {
-        browse(hwnd, "/releases/latest");
+        browse(
+            hwnd,
+            "https://github.com/ScalarCore/QingKuang/releases/latest",
+        );
     }
 }
 #[cfg(test)]

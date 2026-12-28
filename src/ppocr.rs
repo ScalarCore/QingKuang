@@ -24,9 +24,18 @@ struct Engine {
     workers: usize,
 }
 
+/// The models sit next to the program. Tests may point to an installed copy.
+fn folder() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(folder) = env::var_os("QINGKUANG_OCR") {
+        return Some(folder.into());
+    }
+    Some(env::current_exe().ok()?.with_file_name("ocr"))
+}
+
 impl Engine {
     fn load() -> Option<Self> {
-        let dir = env::current_exe().ok()?.with_file_name("ocr");
+        let dir = folder()?;
         for name in ["onnxruntime.dll", "det.onnx", "rec.onnx", "dict.txt"] {
             if !dir.join(name).is_file() {
                 return None;
@@ -55,7 +64,7 @@ impl Engine {
             return None;
         }
         dict.push(vec![b' ' as u16]);
-        let workers = (thread::available_parallelism().map_or(1, |n| n.get()) / 2).clamp(1, 4);
+        let workers = (thread::available_parallelism().map_or(1, |n| n.get()) / 2).clamp(1, 8);
         let runtime = Runtime::load(&dir, workers as i32)?;
         Some(Self {
             runtime,
@@ -395,24 +404,46 @@ impl Component {
     }
 }
 
-/// The common tilt of the long lines. Screenshots give exactly zero.
+/// The common tilt of the lines. It takes lines that rise by a good part of their own height
+/// and agree with each other: letters alone make short level lines look slightly tilted.
 fn tilt(components: &[Component]) -> f64 {
-    let mut slopes: Vec<_> = components
+    struct Vote {
+        slope: f64,
+        width: f64,
+        clear: bool,
+    }
+    let mut votes: Vec<_> = components
         .iter()
         .filter(|c| c.long())
-        .map(|c| (c.slope(), c.width()))
+        .map(|c| {
+            let (slope, width) = (c.slope(), c.width());
+            Vote {
+                slope,
+                width,
+                clear: slope.abs() * width >= c.thickness() * 0.35,
+            }
+        })
         .collect();
-    slopes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let half = slopes.iter().map(|s| s.1).sum::<f64>() / 2.0;
+    votes.sort_by(|a, b| a.slope.total_cmp(&b.slope));
+    let total: f64 = votes.iter().map(|v| v.width).sum();
     let mut sum = 0.0;
-    let common = slopes.iter().find(|(_, width)| {
-        sum += width;
-        sum >= half
+    let common = votes.iter().find(|v| {
+        sum += v.width;
+        sum * 2.0 >= total
     });
-    common
-        .map(|s| s.0)
-        .filter(|s| (0.012..0.4).contains(&s.abs()))
-        .unwrap_or(0.0)
+    let common = common.map_or(0.0, |v| v.slope);
+    // On a page seen from the side, the tilt grows from the first line to the last.
+    let near = (common.abs() * 0.7).max(0.01);
+    let agree: f64 = votes
+        .iter()
+        .filter(|v| v.clear && (v.slope - common).abs() <= near)
+        .map(|v| v.width)
+        .sum();
+    if agree * 2.0 >= total && common.abs() < 0.4 {
+        common
+    } else {
+        0.0
+    }
 }
 
 /// The common path of all lines: level, tilted, or bent if the long lines clearly agree on it.
@@ -614,11 +645,9 @@ fn kernels(prob: &[f32], w: usize, h: usize) -> (Vec<Kernel>, Curve) {
                 c.extent(&curve)
             };
             let (mut sum, mut count) = (0.0, 0usize);
-            for x in c.left..c.left + c.spans.len() {
-                let rise = curve.rise(c.left as f64 + c.center(), x as f64);
-                let from = (top + rise).round().max(0.0) as usize;
-                let to = ((bottom + rise).round().max(0.0) as usize).min(h - 1);
-                for y in from..=to {
+            // Only the text itself counts. The box around a tilted line is mostly empty.
+            for (x, &(from, to)) in (c.left..).zip(&c.spans) {
+                for y in from as usize..=(to as usize).min(h - 1) {
                     sum += f64::from(prob[y * w + x]);
                     count += 1;
                 }
@@ -771,8 +800,15 @@ fn split_at_rules(image: &Image<'_>, crop: Crop) -> Vec<Crop> {
     let (from, to) = (crop.x0 as i32, crop.x1.ceil() as i32);
     let mut tones = [0; 256];
     for x in from..to {
-        tones[gray(x, tight.top)] += 1;
-        tones[gray(x, tight.bottom - 1)] += 1;
+        // The first two rows alone may hold more strokes than background.
+        for y in [
+            tight.top,
+            tight.bottom - 1,
+            crop.y0 as i32,
+            crop.y1 as i32 - 1,
+        ] {
+            tones[gray(x, y)] += 1;
+        }
     }
     let background = median(&tones);
     let rule = |x: i32| {
@@ -1047,10 +1083,26 @@ fn build_line(image: &Image<'_>, crop: Crop, runs: &[Run], dict: &[Vec<u16>], to
         }
     };
     let center = |run: Run| crop.x0 + (run.first + run.last + 1) as f64 * 0.5 * to_src;
+    // The model sometimes sees a space inside a word, mostly after "fi". The real spaces of the
+    // line show how wide one is.
+    let space = |i: usize| {
+        let text = dict.get(runs[i].class).map(Vec::as_slice);
+        (i != 0 && i + 1 < runs.len() && matches!(text, Some([32 | 0x3000])))
+            .then(|| widest_gap(center(runs[i - 1]), center(runs[i + 1])))
+    };
+    let mut spaces: Vec<_> = (0..runs.len()).filter_map(space).collect();
+    spaces.sort_unstable();
+    let usual = spaces.get(spaces.len() / 2).copied().unwrap_or(0);
+    let false_space = |i: usize| {
+        usual * 5 >= rect_h(tight) && space(i).is_some_and(|gap| gap.saturating_mul(3) <= usual)
+    };
     let mut chars: Vec<Char> = Vec::new();
     let mut total = 0.0;
     for (i, run) in runs.iter().enumerate() {
         total += f64::from(run.prob);
+        if false_space(i) {
+            continue;
+        }
         let left = if i == 0 {
             ((run.first as f64 - 0.5) * to_src).max(0.0)
         } else {
@@ -1147,15 +1199,35 @@ fn build_line(image: &Image<'_>, crop: Crop, runs: &[Run], dict: &[Vec<u16>], to
             chars[i].bounds.right = right;
         }
     }
+    // Nothing next to it shows the size of the letter, and a lone zero is far more common.
+    if let [only] = &mut chars[..] {
+        if only.code == u16::from(b'o') {
+            only.code = u16::from(b'0');
+        }
+    }
     if crop.ruled {
         let bounds = unsafe { std::mem::zeroed() };
         chars.insert(0, Char { code: 9, bounds });
     }
+    // Strokes between two ideographs, but no letter for them: one was left out.
+    let ideograph = |i: usize| {
+        let text = dict.get(runs[i].class).map(Vec::as_slice);
+        matches!(text, Some([0x4e00..=0x9fff]))
+    };
+    let left_out = (1..runs.len()).any(|i| {
+        let (a, b) = (center(runs[i - 1]), center(runs[i]));
+        let h = rect_h(tight);
+        ideograph(i - 1)
+            && ideograph(i)
+            && b - a > f64::from(h) * 1.6
+            && widest_gap(a, b) * 10 < h * 6
+    });
+    let certainty = if left_out { 0.9 } else { 1.0 };
     Line {
         bounds: tight,
         curve: crop.curve,
         chars,
-        score: (total / runs.len() as f64) as f32,
+        score: (total / runs.len() as f64 * certainty) as f32,
     }
 }
 
@@ -1205,23 +1277,264 @@ fn recognize_crop(engine: &Engine, image: &Image<'_>, crop: Crop) -> Result<Opti
     Ok((visible && line.score >= 0.5).then_some(line))
 }
 
+/// The same line with little space above and below, so that its letters become larger.
+fn trimmed(image: &Image<'_>, crop: Crop) -> Option<Crop> {
+    let (tight, center) = (crop.tight, middle(crop.tight));
+    let gray = |x: i32, y: i32| image.gray_along(x, y, &crop.curve, center);
+    let mut tones = [0; 256];
+    for x in tight.left..tight.right {
+        tones[gray(x, crop.y0 as i32)] += 1;
+        tones[gray(x, crop.y1 as i32 - 1)] += 1;
+    }
+    let background = median(&tones);
+    let ink = |&y: &i32| (tight.left..tight.right).any(|x| gray(x, y).abs_diff(background) > 48);
+    let top = (tight.top..tight.bottom).find(ink)?;
+    let bottom = (tight.top..tight.bottom).rev().find(ink)? + 1;
+    let space = f64::from(bottom - top) * 0.16;
+    let (y0, y1) = (f64::from(top) - space, f64::from(bottom) + space);
+    let next = Crop {
+        y0: y0.max(crop.y0),
+        y1: y1.min(crop.y1),
+        ..crop
+    };
+    let (old, new) = (crop.y1 - crop.y0, next.y1 - next.y0);
+    (new >= 6.0 && new <= old * 0.93).then_some(next)
+}
+
+/// Reads a line again, closer, when the first result is not certain.
+fn recognize_twice(engine: &Engine, image: &Image<'_>, crop: Crop) -> Result<Option<Line>, ()> {
+    const CERTAIN: f32 = 0.95;
+    let first = recognize_crop(engine, image, crop)?;
+    if first.as_ref().is_some_and(|line| line.score >= CERTAIN) {
+        return Ok(first);
+    }
+    let Some(closer) = trimmed(image, crop) else {
+        return Ok(first);
+    };
+    let second = recognize_crop(engine, image, closer)?;
+    let score = |line: &Option<Line>| line.as_ref().map_or(0.0, |line| line.score);
+    // The score only covers the letters that were found, not one that was left out.
+    let letters = |line: &Option<Line>| {
+        line.as_ref().map_or(0, |line| {
+            let visible = |c: &&Char| c.code != 32 && c.code != 9;
+            line.chars.iter().filter(visible).count()
+        })
+    };
+    Ok(
+        if score(&second) > score(&first) && letters(&second) >= letters(&first) {
+            second
+        } else {
+            first
+        },
+    )
+}
+
+/// Part of a line and the empty space in front of it.
+struct Piece {
+    line: usize,
+    crop: Crop,
+    gap: i32,
+}
+
+/// Cuts a long line between words. The time to read a line grows much faster than its length,
+/// and the pieces can be read at the same time.
+fn pieces(image: &Image<'_>, line: usize, crop: Crop) -> Vec<Piece> {
+    let (tight, h) = (crop.tight, rect_h(crop.tight));
+    let whole = |crop| Piece { line, crop, gap: 0 };
+    if rect_w(tight) < h * 20 {
+        return vec![whole(crop)];
+    }
+    let columns = column_profile(image, crop);
+    // Blank runs wide enough to be a space or to follow a punctuation mark.
+    let mut gaps = Vec::new();
+    let mut start = None;
+    for (x, &column) in columns.iter().enumerate() {
+        match (column == Column::Blank, start) {
+            (true, None) => start = Some(x as i32),
+            (false, Some(from)) => {
+                let width = x as i32 - from;
+                if width * 100 >= h * 24 {
+                    gaps.push((from, width));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let mut cuts = vec![(0, 0)];
+    loop {
+        let from = cuts.last().map_or(0, |&(x, width)| x + width);
+        if rect_w(tight) - from < h * 18 {
+            break;
+        }
+        // The widest gap at a good distance, or else the next one after it.
+        let near = gaps
+            .iter()
+            .filter(|gap| (h * 9..h * 18).contains(&(gap.0 - from)))
+            .max_by_key(|gap| gap.1);
+        let next = near.or_else(|| gaps.iter().find(|gap| gap.0 - from >= h * 18));
+        match next {
+            Some(&gap) if rect_w(tight) - gap.0 - gap.1 > h => cuts.push(gap),
+            _ => break,
+        }
+    }
+    let center = middle(tight);
+    cuts.iter()
+        .enumerate()
+        .map(|(i, &(x, width))| {
+            let left = tight.left + x + width;
+            let right = cuts
+                .get(i + 1)
+                .map_or(tight.right, |next| tight.left + next.0);
+            let end = cuts.get(i + 1).map_or(0, |next| next.1);
+            let area = RECT {
+                left,
+                right,
+                ..tight
+            };
+            let rise = crop.curve.rise(center, middle(area));
+            let (first, last) = (i == 0, i + 1 == cuts.len());
+            Piece {
+                line,
+                gap: width,
+                crop: Crop {
+                    x0: if first {
+                        crop.x0
+                    } else {
+                        f64::from(left) - f64::from(width) / 2.0
+                    },
+                    x1: if last {
+                        crop.x1
+                    } else {
+                        f64::from(right) + f64::from(end) / 2.0
+                    },
+                    y0: crop.y0 + rise,
+                    y1: crop.y1 + rise,
+                    tight: RECT {
+                        top: tight.top + rise.round() as i32,
+                        bottom: tight.bottom + rise.round() as i32,
+                        ..area
+                    },
+                    curve: crop.curve,
+                    ruled: crop.ruled && first,
+                },
+            }
+        })
+        .collect()
+}
+
+/// Puts the pieces of one line together again.
+fn join_pieces(crop: Crop, parts: Vec<(i32, Line)>) -> Option<Line> {
+    let mut chars: Vec<Char> = Vec::new();
+    let (mut total, mut count) = (0.0, 0);
+    let last = parts.len().saturating_sub(1);
+    for (i, (gap, mut part)) in parts.into_iter().enumerate() {
+        // The cuts follow the ink, which places the letters next to them exactly.
+        let visible = |c: &&mut Char| c.code != 32 && c.code != 9;
+        if i != 0 {
+            if let Some(c) = part.chars.iter_mut().find(visible) {
+                c.bounds.left = part.bounds.left;
+                c.bounds.right = c.bounds.right.max(c.bounds.left + 1);
+            }
+        }
+        if i != last {
+            if let Some(c) = part.chars.iter_mut().rev().find(visible) {
+                c.bounds.right = part.bounds.right;
+                c.bounds.left = c.bounds.left.min(c.bounds.right - 1);
+            }
+        }
+        let latin = |c: &Char| c.code < 0x2e80 && unsafe { iswgraph(c.code) != 0 };
+        let wide = gap / 5 > rect_h(crop.tight) / 2;
+        let words = chars.last().is_some_and(latin) && part.chars.first().is_some_and(latin);
+        if words || (wide && !chars.is_empty()) {
+            let bounds = unsafe { std::mem::zeroed() };
+            let code = if wide { 9 } else { 32 };
+            chars.push(Char { code, bounds });
+        }
+        total += part.score * part.chars.len() as f32;
+        count += part.chars.len();
+        chars.extend(part.chars.into_iter().map(|mut c| {
+            c.bounds.top = crop.tight.top;
+            c.bounds.bottom = crop.tight.bottom;
+            c
+        }));
+    }
+    (count != 0).then(|| Line {
+        bounds: crop.tight,
+        curve: crop.curve,
+        chars,
+        score: total / count as f32,
+    })
+}
+
+/// Asks Windows for the fast cores while text is read. The capture window is hidden by then,
+/// and a program without windows is otherwise moved to the slow ones.
+struct FastCores;
+static FAST: AtomicUsize = AtomicUsize::new(0);
+impl FastCores {
+    fn set(control: u32) {
+        use windows_sys::Win32::System::Threading::*;
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: control,
+            StateMask: 0,
+        };
+        unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            );
+        }
+    }
+    fn request() -> Self {
+        if FAST.fetch_add(1, Ordering::AcqRel) == 0 {
+            Self::set(
+                windows_sys::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            );
+        }
+        Self
+    }
+}
+#[cfg(test)]
+pub(crate) fn fast_cores() -> impl Drop {
+    FastCores::request()
+}
+impl Drop for FastCores {
+    fn drop(&mut self) {
+        // The last one leaves the decision to Windows again.
+        if FAST.fetch_sub(1, Ordering::AcqRel) == 1 {
+            Self::set(0);
+        }
+    }
+}
+
 fn recognize(
     engine: &Engine,
     image: &Image<'_>,
     canceled: impl Fn() -> bool + Sync,
 ) -> Option<(Vec<Line>, Curve)> {
+    let _fast = FastCores::request();
     let (mut crops, page) = detect(engine, image)?;
     crops.sort_by_key(|crop| (crop.tight.top, crop.tight.left));
-    let slots: Vec<OnceLock<Line>> = (0..crops.len()).map(|_| OnceLock::new()).collect();
+    let mut pieces: Vec<_> = crops
+        .iter()
+        .enumerate()
+        .flat_map(|(line, &crop)| pieces(image, line, crop))
+        .collect();
+    // The longest first, so that no worker is left alone with one at the end.
+    pieces.sort_by_key(|piece| std::cmp::Reverse(rect_w(piece.crop.tight)));
+    let slots: Vec<OnceLock<Line>> = pieces.iter().map(|_| OnceLock::new()).collect();
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     let work = || loop {
         let i = next.fetch_add(1, Ordering::Relaxed);
-        let Some(&crop) = crops.get(i) else { break };
+        let Some(piece) = pieces.get(i) else { break };
         if failed.load(Ordering::Relaxed) || canceled() {
             break;
         }
-        match recognize_crop(engine, image, crop) {
+        match recognize_twice(engine, image, piece.crop) {
             Ok(Some(line)) => {
                 let _ = slots[i].set(line);
             }
@@ -1233,7 +1546,7 @@ fn recognize(
         }
     };
     thread::scope(|scope| {
-        let helpers = engine.workers.min(crops.len()).saturating_sub(1);
+        let helpers = engine.workers.min(pieces.len()).saturating_sub(1);
         for _ in 0..helpers {
             if thread::Builder::new().spawn_scoped(scope, &work).is_err() {
                 break;
@@ -1246,7 +1559,21 @@ fn recognize(
     }
     CACHE.lock().unwrap().last_used = Some(Instant::now());
     CHANGED.notify_one();
-    let mut lines: Vec<Line> = slots.into_iter().filter_map(OnceLock::into_inner).collect();
+    let mut parts: Vec<Vec<(i32, i32, Line)>> = crops.iter().map(|_| Vec::new()).collect();
+    for (piece, slot) in pieces.iter().zip(slots) {
+        if let Some(line) = slot.into_inner() {
+            parts[piece.line].push((piece.crop.tight.left, piece.gap, line));
+        }
+    }
+    let mut lines: Vec<Line> = crops
+        .iter()
+        .zip(parts)
+        .filter_map(|(&crop, mut parts)| {
+            parts.sort_by_key(|part| part.0);
+            let parts = parts.into_iter().map(|(_, gap, line)| (gap, line));
+            join_pieces(crop, parts.collect())
+        })
+        .collect();
     // Straighten the page: every edge moves to where it would be on level lines.
     let center = image.w as f64 / 2.0;
     for line in lines.iter_mut().filter(|_| !page.is_level()) {

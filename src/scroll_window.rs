@@ -699,7 +699,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 if kind == BORDER {
                     let mut rect: RECT = zeroed();
                     GetClientRect(hwnd, &mut rect);
-                    SetDCBrushColor(dc, 0xff7716);
+                    SetDCBrushColor(dc, crate::theme::rgb(crate::theme::ACCENT));
                     FillRect(dc, &rect, GetStockObject(DC_BRUSH));
                 }
                 EndPaint(hwnd, &paint);

@@ -18,7 +18,7 @@ use windows_sys::{
 
 const CLASS: *const u16 = w!("QingKuang.RecordingOutline");
 
-const BLUE: u32 = 0x00ff9f00; // #009FFF
+const BLUE: u32 = crate::theme::rgb(crate::theme::ACCENT);
 fn stroke(dpi: u32) -> i32 {
     scale(3, dpi).max(2)
 }

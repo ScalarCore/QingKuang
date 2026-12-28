@@ -492,7 +492,7 @@ fn pane(hwnd: HWND, d: &mut Dialog, target: HDC) {
     prepare_scaled(d);
     let v = &d.view;
     unsafe {
-        let brush = CreateSolidBrush(0xf2efee);
+        let brush = CreateSolidBrush(crate::theme::rgb(crate::theme::SURFACE));
         FillRect(dc, &rect(0, 0, w, h), brush);
         DeleteObject(brush);
         let source = if v.scale >= 0.999 {
@@ -506,7 +506,7 @@ fn pane(hwnd: HWND, d: &mut Dialog, target: HDC) {
         }
         if let Some(g) = gdi::canvas(dc) {
             let native = g.ptr();
-            if let Some(pen) = gdi::pen(0xffd6d9de, 1.0) {
+            if let Some(pen) = gdi::pen(crate::theme::opaque(crate::theme::LINE), 1.0) {
                 GdipDrawRectangle(
                     native,
                     pen.ptr(),
@@ -964,9 +964,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 SetTextColor(
                     wp as HDC,
                     if lp as HWND == GetDlgItem(hwnd, STATUS) {
-                        0x80746e
+                        crate::theme::rgb(crate::theme::MUTED)
                     } else {
-                        0x342c28
+                        crate::theme::rgb(crate::theme::INK)
                     },
                 );
                 return d.white as isize;

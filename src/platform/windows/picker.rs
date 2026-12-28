@@ -81,15 +81,15 @@ impl Picker {
         );
         let cx = x + COLS / 2 * c;
         let cy = y + ROWS / 2 * c;
-        let green = 0x79bd00;
+        let crosshair = crate::theme::rgb(crate::theme::ACCENT);
         for i in [0, 1] {
             fill(
                 rect(x + i * (COLS / 2 + 1) * c, cy + c / 2, COLS / 2 * c, 1),
-                green,
+                crosshair,
             );
             fill(
                 rect(cx + c / 2, y + i * (ROWS / 2 + 1) * c, 1, ROWS / 2 * c),
-                green,
+                crosshair,
             );
         }
         SetDCBrushColor(dc, 0x111111);

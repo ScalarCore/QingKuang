@@ -83,13 +83,23 @@ impl Default for Word {
         }
     }
 }
+/// The place that a word takes up. Full-width punctuation is as wide as a letter, and the blank
+/// half of it is not a gap between two columns.
+fn with_blank(word: &Word) -> RECT {
+    let mut rect = word.bounds;
+    if let Some(0x3001 | 0x3002 | 0xff01 | 0xff0c | 0xff1a | 0xff1b | 0xff1f) = word.text.last() {
+        rect.right += (rect.bottom - rect.top) / 2;
+    }
+    rect
+}
+
 impl Recognition {
     fn normalize(&mut self) {
         let items: Vec<_> = self
             .words
             .iter()
             .map(|word| structure::Item {
-                rect: word.bounds,
+                rect: with_blank(word),
                 size: word
                     .text
                     .iter()
@@ -125,7 +135,11 @@ impl Recognition {
             self.lines.push(ocr_text::Line {
                 first,
                 end: self.words.len() as i32,
-                bounds: row.bounds,
+                bounds: self.words[first as usize..]
+                    .iter()
+                    .map(|word| word.bounds)
+                    .reduce(ocr_text::union)
+                    .unwrap_or(row.bounds),
                 table: row.table,
                 marked: row.marked,
             });
@@ -277,6 +291,58 @@ extern "C" fn native_word(
     true
 }
 
+/// The model sometimes reads the traditional form of a character that looks almost the same.
+/// Text with only a few of them was written in simplified characters.
+fn simplify(words: &mut [Word]) {
+    use windows_sys::Win32::Globalization::{LCMapStringEx, LCMAP_SIMPLIFIED_CHINESE};
+    let ideograph = |c: &u16| (0x4e00..=0x9fff).contains(c);
+    let text: Vec<u16> = words
+        .iter()
+        .flat_map(|w| w.text.iter().copied())
+        .filter(ideograph)
+        .collect();
+    let mut simple = vec![0u16; text.len()];
+    let size = text.len() as i32;
+    let written = unsafe {
+        LCMapStringEx(
+            windows_sys::core::w!("zh-CN"),
+            LCMAP_SIMPLIFIED_CHINESE,
+            text.as_ptr(),
+            size,
+            simple.as_mut_ptr(),
+            size,
+            ptr::null(),
+            ptr::null(),
+            0,
+        )
+    };
+    if size == 0 || written != size {
+        return;
+    }
+    // Missing from the table of Windows.
+    for (&from, to) in text.iter().zip(&mut simple) {
+        if from == 0x65bc {
+            *to = 0x4e8e; // 於, 于
+        }
+    }
+    // These are also used in simplified text.
+    let keep = |c: u16| "乾著徵藉瞭覆噁麼餘".encode_utf16().any(|k| k == c);
+    let differs = |(&a, &b): &(&u16, &u16)| a != b && !keep(a);
+    let changed = text.iter().zip(&simple).filter(differs).count();
+    if changed == 0 || changed * 8 > text.len() {
+        return;
+    }
+    let mut next = simple.into_iter();
+    for c in words.iter_mut().flat_map(|w| &mut w.text) {
+        if ideograph(c) {
+            let simple = next.next().unwrap_or(*c);
+            if !keep(*c) {
+                *c = simple;
+            }
+        }
+    }
+}
+
 pub(crate) fn model(image: &Image, canceled: &AtomicBool) -> Result<Recognition, i32> {
     let mut out = Recognition::default();
     let code = unsafe {
@@ -295,6 +361,7 @@ pub(crate) fn model(image: &Image, canceled: &AtomicBool) -> Result<Recognition,
     }
     out.model = true;
     out.width = image.w;
+    simplify(&mut out.words);
     out.state = if out.words.is_empty() { 2 } else { 3 };
     out.normalize();
     Ok(out)
@@ -303,6 +370,10 @@ fn recognize(image: &Image, canceled: &AtomicBool) -> Recognition {
     if let Ok(model) = model(image, canceled) {
         return model;
     }
+    windows(image, canceled)
+}
+
+fn windows(image: &Image, canceled: &AtomicBool) -> Recognition {
     let mut out = Recognition::default();
     if !canceled.load(Ordering::Relaxed) {
         out.state = unsafe {
@@ -321,6 +392,11 @@ fn recognize(image: &Image, canceled: &AtomicBool) -> Recognition {
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn windows_only(image: &Image, canceled: &AtomicBool) -> Recognition {
+    windows(image, canceled)
 }
 
 struct Job {
@@ -451,3 +527,7 @@ pub(crate) unsafe extern "C" fn qk_begin_ocr(
     };
     window::qk_open_ocr_window(instance, owner, &input)
 }
+
+#[cfg(test)]
+#[path = "../tests/rust/ocr_job_cases.rs"]
+mod tests;

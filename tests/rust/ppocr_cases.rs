@@ -59,3 +59,52 @@ fn ctc_collapses_repetitions_and_keeps_runs_separated_by_blanks() {
         .collect();
     assert_eq!(states, [(1, 0, 1, 0.8), (1, 3, 4, 0.7), (2, 5, 5, 0.8)]);
 }
+
+#[test]
+fn pieces_of_a_line_join_with_spaces_and_tabs() {
+    let rect = |left, right| RECT {
+        left,
+        right,
+        top: 0,
+        bottom: 20,
+    };
+    let part = |text: &str, left: i32, score| {
+        let chars: Vec<_> = text
+            .encode_utf16()
+            .zip(0..)
+            .map(|(code, i)| Char {
+                code,
+                bounds: rect(left + i * 10 + 2, left + i * 10 + 8),
+            })
+            .collect();
+        Line {
+            bounds: rect(left, left + chars.len() as i32 * 10),
+            curve: Curve::default(),
+            chars,
+            score,
+        }
+    };
+    let crop = Crop {
+        x0: 0.0,
+        x1: 400.0,
+        y0: 0.0,
+        y1: 20.0,
+        tight: rect(0, 400),
+        curve: Curve::default(),
+        ruled: false,
+    };
+    let parts = vec![
+        (0, part("ab", 0, 1.0)),
+        (6, part("cd", 26, 0.5)),
+        (120, part("ef", 166, 1.0)),
+        (6, part("中文", 192, 1.0)),
+    ];
+    let line = join_pieces(crop, parts).unwrap();
+    let text: Vec<_> = line.chars.iter().map(|c| c.code).collect();
+    assert_eq!(String::from_utf16_lossy(&text), "ab cd\tef中文");
+    assert_eq!(line.score, 0.875);
+    // The letters next to a cut reach exactly to it.
+    assert_eq!(line.chars[1].bounds.right, 20);
+    assert_eq!(line.chars[3].bounds.left, 26);
+    assert!(join_pieces(crop, Vec::new()).is_none());
+}

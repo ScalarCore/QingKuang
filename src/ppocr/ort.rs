@@ -131,6 +131,15 @@ impl Runtime {
                 // engine stays warm: over 1 GB after a 4K recognition. Without it
                 // that memory is returned right away, for about 4% more time.
                 check(api, (api.DisableCpuMemArena)(options.ptr()))?;
+                // Idle detection threads would otherwise keep the fast cores busy.
+                check(
+                    api,
+                    (api.AddSessionConfigEntry)(
+                        options.ptr(),
+                        c"session.intra_op.allow_spinning".as_ptr(),
+                        c"0".as_ptr(),
+                    ),
+                )?;
                 check(
                     api,
                     (api.SetSessionGraphOptimizationLevel)(

@@ -162,7 +162,7 @@ fn scale(px: i32, dpi: u32) -> i32 {
     (px * if dpi == 0 { 96 } else { dpi as i32 } + 48) / 96
 }
 
-const BLUE: u32 = 0xff7716;
+const BLUE: u32 = crate::theme::rgb(crate::theme::ACCENT);
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn qk_selection_chrome(

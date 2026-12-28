@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'tools/windows-cargo.ps1')
 
-if (-not $Zig) {
+if (-not $Zig -and -not (Get-Command dlltool.exe -ErrorAction SilentlyContinue)) {
     $cmd = Get-Command zig -ErrorAction SilentlyContinue
     if ($cmd) {
         $Zig = $cmd.Source

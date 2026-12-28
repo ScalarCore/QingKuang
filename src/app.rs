@@ -27,6 +27,7 @@ const CAPTURE: usize = 2001;
 const PIN_CLIPBOARD: usize = 2002;
 const CLOSE_PINS: usize = 2003;
 const SETTINGS: usize = 2004;
+const MORE_TOOLS: usize = 2024;
 const CHECK: usize = 2011;
 const AUTO: usize = 2012;
 const AUDIO: usize = 2010;
@@ -104,9 +105,9 @@ use crate::settings::tr;
 fn tray(app: &App<'_>, hwnd: HWND, action: u32) {
     let key = settings_window::active_label(false);
     let title = if key.is_empty() {
-        tr("轻框截图", "QingKuang").into()
+        tr("轻框截图 · NerionX", "QingKuang · NerionX").into()
     } else {
-        format!("{} · {key}", tr("轻框截图", "QingKuang"))
+        format!("{} · {key} · NerionX", tr("轻框截图", "QingKuang"))
     };
     unsafe {
         let mut data: NOTIFYICONDATAW = zeroed();
@@ -200,6 +201,12 @@ fn menu(app: &App<'_>, hwnd: HWND) {
             SETTINGS,
             wide(tr("设置…", "Settings…")).as_ptr(),
         );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            MORE_TOOLS,
+            wide(tr("更多工具 · NerionX", "More tools · NerionX")).as_ptr(),
+        );
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(
             menu,
@@ -271,6 +278,7 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 PIN_CLIPBOARD => (app.hooks.pin_clipboard)(app.instance, hwnd),
                 CLOSE_PINS => (app.hooks.close_pins)(),
                 SETTINGS => settings_window::qk_open_settings(app.instance, hwnd),
+                MORE_TOOLS => settings_window::open_tools(app.instance, hwnd),
                 CHECK => updates::start(hwnd, false),
                 AUTO => {
                     if !updates::toggle() {

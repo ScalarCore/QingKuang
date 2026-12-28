@@ -1,24 +1,24 @@
-# 轻框截图（QingKuang）
+# 轻框截图 · QingKuang
 
-**约 1.1 MB 的 Windows 截图工具：截图、贴图、长截图、OCR、原位翻译、录屏，一框完成。**
+**主程序仅 1.1MB，截图、OCR、翻译、录屏全都有。** 下载包约 660KB。Windows x64，Rust 开发，免费开源。
 
-[⬇ 下载最新版](https://github.com/ScalarCore/QingKuang/releases/latest) · [English](README.en.md) · [构建](#构建) · [MIT 许可证](LICENSE)
+[下载安装版](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-Setup-x64.exe) · [便携版 ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-win-x64.zip) · [版本与校验](https://github.com/ScalarCore/QingKuang/releases/latest) · [轻框官网](https://qingkuang.nerionx.com/) · [English](README.en.md)
 
-> Windows x64 · 免安装 · 单文件运行 · 下载包 660 KB · 截图默认只保存在内存中
+按 **`Ctrl + Shift + A`** 框选，按 **`Enter`** 复制。要对照原图写笔记，按 **`T`** 把截图贴在桌面。想演示操作，按 **`V`** 录下选区。
 
-按 `Ctrl+Shift+A` 框选一块屏幕。按 `Enter` 复制，按 `T` 贴在桌面上，按 `V` 开始录屏。录屏时也能画框、写字和撤销标注。
+[![轻框快捷截图原速预览，点击观看中文演示](docs/demo.webp)](https://qingkuang.nerionx.com/#speed)
 
-![截图翻译演示：英文网页原地变成中文，版式不变](docs/demo.webp)
+**64 秒原速演示**　[在线观看](https://qingkuang.nerionx.com/#speed) · [中文配音 MP4](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-ZH.mp4) · [English video](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-EN.mp4) · [界面实拍](https://qingkuang.nerionx.com/#features)
 
-43 秒看完主要功能（有声音）：
+截图默认只在内存中编辑，不自动保存或记录截图历史。OCR 在本机进行，增强模型按需下载。使用翻译时，识别文字会发送给所选服务。
 
-https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
+默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，或通过「更多工具」找到轻屏护眼、轻察和 [NerionX](https://nerionx.com/)。
 
-轻框用 Rust 编写。OCR 在本机进行，增强识别模型可按需下载，不用就不占地方。
+[从源码构建](#构建) · [Windows 打包](packaging/README.md) · [MIT 许可](LICENSE)
 
 ### 第一次使用
 
-从[最新版](https://github.com/ScalarCore/QingKuang/releases/latest)下载压缩包，解压后把 `QingKuang.exe` 放进可写文件夹，双击后从系统托盘打开。右键托盘图标可以设置快捷键、界面语言和开机启动。没有可下载版本时，请参考[构建步骤](#构建)。
+安装后从开始菜单启动，或将便携版完整解压到可写文件夹，双击 `QingKuang.exe`。右键托盘图标可以设置快捷键、界面语言和开机启动。也可以[从源码构建](#构建)。
 
 - **误点翻译**时，在翻译贴图上按 `Esc`，或右键选择「返回截图编辑」。识别中、翻译完成或失败时都能返回。原选区和标注会保留到关闭贴图或开始下一次截图为止。
 - **需要录旁白**时，右键托盘勾选「下次录制改用麦克风」。只对下一次录屏启用。默认录制系统播放的声音，不启用麦克风。可在托盘关闭下一次录屏的声音，也可在录屏期间点击工具栏的声音开关。
@@ -64,7 +64,7 @@ https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
 ## 文字识别引擎
 
 - PP-OCRv5 中文模型，ONNX Runtime 推理：`onnxruntime.dll`、`det.onnx`、`rec.onnx`、`dict.txt`。
-- 按截图快捷键时就在后台预加载模型，用完保留 5 分钟再释放；一般截图识别约 0.2–0.35 秒。
+- 按截图快捷键时在后台预加载模型，用完保留 5 分钟再释放。识别时间取决于设备、选区和图片内容。
 - 下载来源：模型来自 ModelScope `RapidAI/RapidOCR`（`ch_PP-OCRv5_det_mobile`、`ch_PP-OCRv5_rec_mobile`、`ppocrv5_dict.txt`）；`onnxruntime.dll` 取自 PyPI 官方包 `onnxruntime` 1.22.0（失败时改用阿里云镜像）。每个文件都按程序里写死的 SHA-256 校验，不一致就不安装。
 
 ## 翻译说明

@@ -1,24 +1,24 @@
-# QingKuang
+# QingKuang · 轻框截图
 
-**A roughly 1.1 MB Windows screenshot tool: capture, pin, scroll, OCR, translate in place, and record — all in one frame.**
+**Screen capture, OCR, translation and recording in a 1.1 MB executable.** About 660 KB to download. Free, open source, and built in Rust for Windows x64.
 
-[⬇ Download the latest release](https://github.com/ScalarCore/QingKuang/releases/latest) · [简体中文](README.md) · [MIT license](LICENSE)
+[Windows installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-0.1.3-win-x64.zip) · [Releases and hashes](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/) · [简体中文](README.md)
 
-> Windows x64 · No installer · Single-file app · 660 KB download · Screenshots stay in memory by default
+Press **`Ctrl + Shift + A`** and drag. **`Enter`** copies the result. Press **`T`** to pin it beside your notes or **`V`** to record just that region.
 
-Press **Ctrl+Shift+A** and select a region. Press **Enter** to copy it, **T** to pin it above your work, or **V** to record a video. You can annotate while recording.
+[![QingKuang capture at real speed. Click to download the English demo.](docs/demo-en.webp)](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-EN.mp4)
 
-![Translation demo: an English page turns into Chinese in place, keeping its layout](docs/demo.webp)
+**64-second demo** · [English narration (MP4)](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-EN.mp4) · [English captions](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-EN.srt) · [中文视频](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-ZH.mp4) · [Screenshots](https://qingkuang.nerionx.com/en/#features)
 
-The main features in 43 seconds (with sound, captions in Chinese):
+Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
-https://github.com/user-attachments/assets/6d00eb4a-36ad-453e-b1de-4e231fc75c9d
+The recording shows the default Chinese interface. To switch to English, right-click the tray icon, open **设置 → 通用**, choose **English** under **界面语言**, and click **保存**. [About](docs/about-en.png) links to the product site and [more tools](https://nerionx.com/en/#products).
 
-QingKuang is written in Rust and uses native Windows settings controls and system fonts. OCR runs locally, and the enhanced recognition model is an optional download.
+[Build from source](#windows-build) · [MIT license](LICENSE)
 
 ## Getting started
 
-Download the [latest release](https://github.com/ScalarCore/QingKuang/releases/latest), unzip it, and run `QingKuang.exe` in a writable folder. The app lives in the notification area. Right-click its icon for Settings, language, hotkeys and startup options. If the release page has no binaries yet, build from source below.
+Start the installed app from the Start menu, or extract the portable ZIP into a writable folder and run `QingKuang.exe`. The app lives in the notification area. Right-click its icon for settings, language, hotkeys and startup options.
 
 | Task | Default controls |
 | --- | --- |

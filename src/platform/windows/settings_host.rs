@@ -5,6 +5,7 @@ use crate::{
     settings::{hotkey_label, Hotkey},
     settings_ui::{Language, OcrStatus, Outcome, SettingsUi},
     translation::{self, Status},
+    updates::{browse, HOME_URL},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -45,6 +46,15 @@ const UNINSTALL: i32 = 27;
 const HOME: i32 = 28;
 const FEEDBACK: i32 = 29;
 const UPDATE: i32 = 66;
+const WEBSITE: i32 = 67;
+const TOOLS: i32 = 68;
+const QINGPING: i32 = 69;
+const QINGCHA: i32 = 73;
+const PING_NAME: i32 = 74;
+const PING_INFO: i32 = 75;
+const CHA_NAME: i32 = 76;
+const CHA_INFO: i32 = 77;
+const PRODUCT_SITE: i32 = 78;
 const TABS: i32 = 60;
 /// Checked while text recognition, translation and recording are shown.
 const FEATURE: i32 = 70;
@@ -65,19 +75,17 @@ const OCR: u8 = 2;
 const ABOUT: u8 = 3;
 const TAB_COUNT: i32 = 4;
 
-const fn rgb(value: u32) -> u32 {
-    (value >> 16) | (value & 0xff00) | ((value & 0xff) << 16)
-}
+use crate::theme::{self, rgb};
 const WHITE: u32 = rgb(0xffffff);
-const INK: u32 = rgb(0x1d2129);
-const HINT: u32 = rgb(0x7a828e);
-const ACCENT: u32 = rgb(0x0958d9);
-const GOOD: u32 = rgb(0x059669);
+const INK: u32 = rgb(theme::INK);
+const HINT: u32 = rgb(theme::MUTED);
+const ACCENT: u32 = rgb(theme::ACCENT);
+const GOOD: u32 = ACCENT;
 const BAD: u32 = rgb(0xdc2626);
-const EDGE: u32 = rgb(0xc4cad3);
-const RULE: u32 = rgb(0xe8ebef);
-const CHIP: u32 = rgb(0xf6f7f9);
-const PRESSED: u32 = rgb(0xe0eeff);
+const EDGE: u32 = rgb(theme::LINE);
+const RULE: u32 = rgb(0xe7ecf4);
+const CHIP: u32 = rgb(theme::SURFACE);
+const PRESSED: u32 = rgb(theme::SELECTED);
 
 /// Binding id, column and top of each row on the shortcut tab.
 const ROWS: [(&str, i32, i32); 22] = [
@@ -150,9 +158,9 @@ struct Look {
 fn ink(id: i32) -> Ink {
     match id {
         54 => Ink::Title,
-        30 | 33 | 38 | 39 | 48 | 58 | 64 => Ink::Heading,
-        50..=53 => Ink::Group,
-        36 | 37 | 44 | 49 | 55 | 57 => Ink::Hint,
+        30 | 33 | 38 | 39 | 48 | 58 | 64 | PING_NAME | CHA_NAME => Ink::Heading,
+        50..=53 | 57 => Ink::Group,
+        36 | 37 | 44 | 49 | 55 | PING_INFO | CHA_INFO => Ink::Hint,
         _ => Ink::Normal,
     }
 }
@@ -273,17 +281,26 @@ fn layout() -> Vec<Spec> {
         spec(TEST, button, push, OCR, [168, 334, 104, 30]),
         spec(TEST_RESULT, label, SS_NOPREFIX, OCR, [284, 340, 212, 20]),
         spec(44, label, 0, OCR, [24, 382, 472, 40]),
-        spec(54, label, 0, ABOUT, [96, 60, 400, 28]),
-        spec(55, label, 0, ABOUT, [96, 92, 400, 20]),
-        spec(56, label, 0, ABOUT, [24, 134, 472, 22]),
-        spec(HOME, button, push, ABOUT, [24, 168, 120, 30]),
-        spec(FEEDBACK, button, push, ABOUT, [156, 168, 120, 30]),
-        spec(UPDATE, button, push, ABOUT, [288, 168, 120, 30]),
-        spec(57, label, 0, ABOUT, [24, 210, 472, 20]),
-        spec(58, label, 0, ABOUT, [24, 250, 472, 22]),
-        spec(59, label, 0, ABOUT, [24, 284, 472, 44]),
-        spec(64, label, 0, ABOUT, [24, 344, 472, 22]),
-        spec(65, label, 0, ABOUT, [24, 378, 472, 44]),
+        spec(54, label, 0, ABOUT, [94, 60, 204, 28]),
+        spec(55, label, 0, ABOUT, [94, 92, 204, 20]),
+        spec(WEBSITE, button, push, ABOUT, [306, 69, 190, 34]),
+        spec(56, label, 0, ABOUT, [24, 126, 472, 22]),
+        spec(PRODUCT_SITE, button, push, ABOUT, [24, 159, 118, 30]),
+        spec(HOME, button, push, ABOUT, [150, 159, 104, 30]),
+        spec(FEEDBACK, button, push, ABOUT, [262, 159, 112, 30]),
+        spec(UPDATE, button, push, ABOUT, [382, 159, 114, 30]),
+        spec(57, label, 0, ABOUT, [24, 213, 272, 22]),
+        spec(TOOLS, button, push, ABOUT, [374, 208, 122, 28]),
+        spec(PING_NAME, label, 0, ABOUT, [74, 248, 286, 20]),
+        spec(PING_INFO, label, 0, ABOUT, [74, 270, 298, 20]),
+        spec(QINGPING, button, push, ABOUT, [374, 254, 122, 30]),
+        spec(CHA_NAME, label, 0, ABOUT, [74, 306, 286, 20]),
+        spec(CHA_INFO, label, 0, ABOUT, [74, 328, 298, 20]),
+        spec(QINGCHA, button, push, ABOUT, [374, 312, 122, 30]),
+        spec(58, label, 0, ABOUT, [24, 365, 472, 22]),
+        spec(59, label, 0, ABOUT, [24, 393, 472, 44]),
+        spec(64, label, 0, ABOUT, [24, 451, 472, 22]),
+        spec(65, label, 0, ABOUT, [24, 479, 472, 48]),
         spec(ERROR, label, SS_NOPREFIX, ALL, [24, 548, 268, 44]),
         spec(CANCEL, button, push, ALL, [304, 554, 92, 30]),
         spec(OK, button, push, ALL, [404, 554, 92, 30]),
@@ -435,7 +452,7 @@ impl Form {
     }
     unsafe fn labels(&self) {
         let lang = self.ui.draft.language;
-        text(self.h, lang.text("轻框 · 设置", "QingKuang · Settings"));
+        text(self.h, lang.text("轻框截图 · 设置", "QingKuang · Settings"));
         for (id, zh, en) in [
             (TABS, "通用", "General"),
             (TABS + 1, "快捷键", "Shortcuts"),
@@ -444,22 +461,27 @@ impl Form {
             (54, "轻框截图", "QingKuang"),
             (
                 55,
-                concat!("版本 ", env!("CARGO_PKG_VERSION"), " · MIT 开源许可"),
-                concat!("Version ", env!("CARGO_PKG_VERSION"), " · MIT license"),
+                concat!("v", env!("CARGO_PKG_VERSION"), "   ·   免费开源   ·   MIT"),
+                concat!("NerionX   ·   v", env!("CARGO_PKG_VERSION"), "   ·   MIT"),
             ),
             (
                 56,
-                "用 Rust 编写的 Windows 原生截图工具，免费开源。",
-                "A free, open source screenshot tool for Windows, written in Rust.",
+                "默认快捷键为 Enter 复制、T 贴图、V 录制选区。",
+                "Default keys after selection: Enter to copy, T to pin, V to record.",
             ),
-            (HOME, "项目主页", "Project page"),
-            (FEEDBACK, "反馈问题", "Report an issue"),
-            (UPDATE, "检查更新", "Check updates"),
-            (
-                57,
-                "觉得好用，欢迎到项目主页点个 Star。",
-                "If you like it, a star on the project page is welcome.",
-            ),
+            (WEBSITE, HOME_URL, HOME_URL),
+            (PRODUCT_SITE, "轻框官网 ↗", "QingKuang ↗"),
+            (HOME, "开源项目", "Source code"),
+            (FEEDBACK, "反馈问题", "Feedback"),
+            (UPDATE, "检查更新", "Updates"),
+            (57, "更多工具", "More tools"),
+            (TOOLS, "全部工具 ↗", "All tools ↗"),
+            (PING_NAME, "轻屏护眼", "QingPing"),
+            (PING_INFO, "跟随日出日落，自动调节屏幕色温与亮度。", "Adjust warmth and brightness with daylight."),
+            (QINGPING, "产品官网 ↗", "Website ↗"),
+            (CHA_NAME, "轻察任务管理器", "QingCha Task Manager"),
+            (CHA_INFO, "查看进程和资源占用，管理开机启动项。", "Check resource use and manage startup apps."),
+            (QINGCHA, "功能介绍", "Learn more"),
             (58, "隐私", "Privacy"),
             (
                 59,
@@ -469,8 +491,8 @@ impl Form {
             (64, "第三方组件", "Third-party components"),
             (
                 65,
-                "可选的文字识别使用 PP-OCRv5 模型和 ONNX Runtime，在设置中下载后才会安装。",
-                "Optional text recognition uses the PP-OCRv5 models and ONNX Runtime, installed only when you download them.",
+                "可在「识别与翻译」中按需下载 PP-OCRv5 模型和 ONNX Runtime，用于增强文字识别。",
+                "Enhanced OCR uses PP-OCRv5 and ONNX Runtime. Download them on demand in the OCR tab.",
             ),
             (30, "启动与语言", "Startup and language"),
             (31, "开机自动启动", "Launch at sign-in"),
@@ -779,6 +801,28 @@ const SS_NOPREFIX: u32 = 0x80;
 pub(super) fn active_window() -> HWND {
     ACTIVE.get()
 }
+pub(super) fn show_tools() {
+    with_form(|f| {
+        unsafe {
+            f.command(TABS + ABOUT as i32, BN_CLICKED);
+            SetFocus(f.item(TOOLS));
+        }
+        false
+    });
+}
+
+// QingCha is distributed separately. Keep the overview local until its site is live.
+unsafe fn about_qingcha(h: HWND) {
+    let lang = FORM.with(|cell| cell.borrow().as_ref().map(|f| f.ui.draft.language));
+    if let Some(lang) = lang {
+        let title = wide(lang.text("轻察任务管理器 · NerionX", "QingCha · NerionX"));
+        let info = wide(lang.text(
+            "轻察任务管理器   ·   Windows x64   ·   免费\n\n电脑变慢时，按 CPU 或内存占用查看进程，找出占用资源的程序。还可以查看网络连接、历史记录和服务，管理开机启动项。\n\n轻察单独提供，未随轻框安装。",
+            "QingCha Task Manager   ·   Windows x64   ·   Free\n\nSort processes by CPU or memory use to see what is slowing down your PC. Inspect connections, history and services, or manage startup apps.\n\nQingCha is distributed separately.",
+        ));
+        MessageBoxW(h, info.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+    }
+}
 pub(super) fn show_translation() {
     with_form(|f| {
         f.tab = OCR;
@@ -861,11 +905,11 @@ unsafe fn draw_button(item: &DRAWITEMSTRUCT) {
         let chip = matches!(id, CAPTURE | PIN) || (BIND..BIND_LABEL).contains(&id);
         let back = if primary {
             if pressed {
-                rgb(0x0747ad)
+                rgb(0x1944bd)
             } else {
                 ACCENT
             }
-        } else if pressed || recording {
+        } else if pressed || recording || id == WEBSITE {
             PRESSED
         } else if chip || matches!(id, CANCEL | RESET) {
             CHIP
@@ -879,12 +923,14 @@ unsafe fn draw_button(item: &DRAWITEMSTRUCT) {
         };
         if primary {
             color = WHITE;
+        } else if matches!(id, PRODUCT_SITE | WEBSITE | QINGPING | QINGCHA | TOOLS) {
+            color = ACCENT;
         }
         let pen = CreatePen(PS_SOLID, 1, edge);
         let old_pen = SelectObject(dc, pen);
         let old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
         SetDCBrushColor(dc, back);
-        let radius = scale(6);
+        let radius = scale(12);
         RoundRect(
             dc,
             rect.left,
@@ -949,22 +995,27 @@ unsafe fn paint(dc: HDC) {
             }
         }
         ABOUT => {
-            rule(24, 274, 472);
-            rule(24, 368, 472);
-            let size = scale(56);
-            let logo = crate::tray_icon::qk_tray_icon(size);
-            DrawIconEx(
-                dc,
-                scale(24),
-                scale(58),
-                logo,
-                size,
-                size,
-                0,
-                null_mut(),
-                DI_NORMAL,
-            );
-            DestroyIcon(logo);
+            rule(24, 201, 472);
+            rule(24, 356, 472);
+            rule(24, 443, 472);
+            for (id, y, side) in [(1, 58, 56), (2, 250, 36), (3, 308, 36)] {
+                let size = scale(side);
+                let logo = crate::tray_icon::load(id, size);
+                if !logo.is_null() {
+                    DrawIconEx(
+                        dc,
+                        scale(24),
+                        scale(y),
+                        logo,
+                        size,
+                        size,
+                        0,
+                        null_mut(),
+                        DI_NORMAL,
+                    );
+                    DestroyIcon(logo);
+                }
+            }
         }
         _ => {
             rule(24, 80, 472);
@@ -1072,8 +1123,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, wp: usize, lp: isize) -> 
             let (id, notice) = ((wp & 65535) as i32, (wp >> 16) as u32);
             if id == UNINSTALL && notice == BN_CLICKED {
                 confirm_uninstall(h);
-            } else if matches!(id, HOME | FEEDBACK) && notice == BN_CLICKED {
-                crate::updates::browse(h, if id == HOME { "" } else { "/issues" });
+            } else if id == QINGCHA && notice == BN_CLICKED {
+                about_qingcha(h);
+            } else if let (Some(page), BN_CLICKED) = (link(id), notice) {
+                browse(h, page);
             } else if id == UPDATE && notice == BN_CLICKED {
                 let mut controller = null_mut();
                 with_form(|f| {
@@ -1161,6 +1214,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, wp: usize, lp: isize) -> 
     }
     0
 }
+fn link(id: i32) -> Option<&'static str> {
+    match id {
+        WEBSITE => Some(HOME_URL),
+        PRODUCT_SITE => Some("https://qingkuang.nerionx.com/"),
+        TOOLS => Some("https://nerionx.com/#products"),
+        QINGPING => Some("https://qingping.nerionx.com/"),
+        HOME => Some("https://github.com/ScalarCore/QingKuang"),
+        FEEDBACK => Some("https://github.com/ScalarCore/QingKuang/issues"),
+        _ => None,
+    }
+}
+
 pub(super) fn open(instance: HINSTANCE, backend: WindowsSettings) {
     unsafe {
         if !ACTIVE.get().is_null() {
@@ -1345,6 +1410,21 @@ mod tests {
             };
             let hwnd = open_window();
 
+            show_tools();
+            assert_eq!(read(GetDlgItem(hwnd, 57)), "更多工具");
+            assert_eq!(read(GetDlgItem(hwnd, WEBSITE)), "https://nerionx.com/");
+            assert_eq!(link(WEBSITE), Some("https://nerionx.com/"));
+            assert_eq!(link(TOOLS), Some("https://nerionx.com/#products"));
+            assert_eq!(link(QINGPING), Some("https://qingping.nerionx.com/"));
+            assert_eq!(link(QINGCHA), None);
+            assert_eq!(link(PRODUCT_SITE), Some("https://qingkuang.nerionx.com/"));
+            assert_eq!(read(GetDlgItem(hwnd, PRODUCT_SITE)), "轻框官网 ↗");
+            for id in [PRODUCT_SITE, WEBSITE, TOOLS, QINGPING, QINGCHA, FEEDBACK, UPDATE] {
+                assert_ne!(IsWindowVisible(GetDlgItem(hwnd, id)), 0);
+            }
+            SendMessageW(GetDlgItem(hwnd, TABS), BM_CLICK, 0, 0);
+            assert_eq!(IsWindowVisible(GetDlgItem(hwnd, QINGCHA)), 0);
+
             let click = |id| {
                 SendMessageW(GetDlgItem(hwnd, id), BM_CLICK, 0, 0);
             };
@@ -1390,6 +1470,10 @@ mod tests {
             click(OK);
             assert_eq!(IsWindow(hwnd), 0);
             let reopened = open_window();
+            show_tools();
+            assert_eq!(read(GetDlgItem(reopened, 57)), "More tools");
+            assert_eq!(read(GetDlgItem(reopened, PRODUCT_SITE)), "QingKuang ↗");
+            assert_eq!(read(GetDlgItem(reopened, CHA_NAME)), "QingCha Task Manager");
             assert_eq!(read(GetDlgItem(reopened, OK)), "Save");
             assert_eq!(read(GetDlgItem(reopened, MODEL)), "test-model");
             assert_eq!(read(GetDlgItem(reopened, BIND + color)), "F8");

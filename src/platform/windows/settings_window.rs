@@ -274,6 +274,11 @@ pub(crate) fn open_translation_settings(instance: HINSTANCE, controller: HWND) {
     super::settings_host::show_translation();
 }
 
+pub(crate) fn open_tools(instance: HINSTANCE, controller: HWND) {
+    qk_open_settings(instance, controller);
+    super::settings_host::show_tools();
+}
+
 #[no_mangle]
 pub(crate) extern "C" fn qk_close_settings() {
     super::settings_host::close();
