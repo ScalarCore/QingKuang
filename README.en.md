@@ -35,7 +35,7 @@ Press **`Ctrl + Shift + A`** and drag to select a region.
 
 Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
-**[Can your OCR keep a blank cell in place?](https://nerionx.com/en/guides/qingkuang/#ocr-check)** Try two screenshots in your browser. Click a marked cell to see what went wrong. You can also paste the result from your own reader. The comparison runs in your tab. [Eight samples and raw results](docs/ocr-check/README.md)
+**[Can your OCR keep a blank cell in place?](https://nerionx.com/en/guides/qingkuang/#ocr-check)** Try two screenshots in your browser. Click a marked cell to see what went wrong. You can also paste the result from your own reader. [Compare two tables of your own](https://nerionx.com/en/guides/qingkuang/compare/) in your tab, even offline after saving the page. [Eight samples and raw results](docs/ocr-check/README.md)
 
 If a pinned snip saved you an Alt+Tab, a star helps other Windows users find QingKuang. If something broke, [tell us what happened](https://github.com/ScalarCore/QingKuang/issues) with your Windows version and display scaling. Please omit private screenshots.
 

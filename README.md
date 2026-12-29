@@ -26,7 +26,7 @@ v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可�
 
 截图默认只在内存中编辑，不自动保存或记录截图历史。OCR 在本机进行，增强模型按需下载。使用翻译时，识别文字会发送给所选服务。
 
-[表格截图粘贴后会串列吗？](https://nerionx.com/guides/qingkuang/#ocr-check) 对照两份实测结果，点开标错的单元格看原文。也可以用自己的 OCR 试一试。[8 张样例和复测方法](https://github.com/ScalarCore/QingKuang/tree/main/docs/ocr-check#中文)
+[表格截图粘贴后会串列吗？](https://nerionx.com/guides/qingkuang/#ocr-check) 对照两份实测结果，点开标错的单元格看原文。也可以[自己粘贴两份表格比对](https://nerionx.com/en/guides/qingkuang/compare/)，支持离线使用。[8 张样例和复测方法](https://github.com/ScalarCore/QingKuang/tree/main/docs/ocr-check#中文)
 
 默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，也可以打开 [NerionX 软件工具墙](https://nerionx.com/?tool=qingkuang#products)。
 

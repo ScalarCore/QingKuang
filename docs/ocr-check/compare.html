@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src data:">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<link rel="canonical" href="https://nerionx.com/en/guides/qingkuang/compare/">
+<meta name="description" content="Compare two pasted TSV tables by cell address. Check missing columns, extra tabs and blank cells offline. Try eight examples from QingKuang screenshot OCR.">
+<title>Compare two tables by cell · QingKuang</title>
+<style>
+:root{color-scheme:light;--ink:#142342;--note:#475975;--edge:#ccd7ea;--blue:#214bbb;--soft:#edf3ff;--warm:#8e3e08}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fc;color:var(--ink);font:1rem/1.5 system-ui,"Segoe UI",sans-serif}
+main,footer{width:min(66rem,100% - 2rem);margin:auto}
+header{padding:2.2rem 0 1.2rem}
+.brand,nav,.bar,.toggle,.pages{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
+.brand{color:var(--blue);font-size:.9rem;font-weight:700}
+.brand svg{width:1.6rem;height:1.6rem}
+h1{font-size:clamp(1.9rem,5.3vw,2.9rem);line-height:1.1;letter-spacing:-.045em;margin:.65rem 0 .55rem}
+h2{font-size:1.2rem;margin:0}
+p{color:var(--note);margin:.3rem 0}
+.card{border:1px solid #d8e1f2;border-radius:1rem;box-shadow:0 .35rem 1.4rem #203d7709;background:white;margin:0 0 1rem;overflow:hidden}
+.pad{padding:1.2rem}
+button,select,textarea{font:inherit;color:inherit}
+button,select,.toggle,summary,footer a{min-height:46px;cursor:pointer}
+button,select{border:1px solid #acbdd8;border-radius:.6rem;padding:.55rem .95rem;background:#fff;max-width:100%;font-weight:600}
+button:hover:not(:disabled),select:hover{background:var(--soft);border-color:var(--blue)}
+button[aria-pressed="true"],button.primary{background:var(--blue);color:white;border-color:var(--blue)}
+button[aria-pressed="true"]:hover:not(:disabled),button.primary:hover:not(:disabled){background:#183993}
+button:disabled{color:#596780;background:#f1f3f8;border-color:#dbe2ef;cursor:default}
+:focus-visible{outline:3px solid #8a46c8;outline-offset:3px}
+nav{margin-bottom:1rem}
+nav button{flex:0 1 auto}
+.inputs{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.inputs>*{min-width:0;font-weight:650}
+select,textarea{display:block;width:100%;margin:.4rem 0;font-weight:400}
+textarea{resize:vertical;padding:.75rem;border-radius:.55rem;border:1px solid #acbdd8;white-space:pre;tab-size:6;font:1rem/1.5 ui-monospace,Consolas,monospace}
+small,.caption{font-size:.91rem;color:var(--note)}
+.caption{margin:.7rem 0 0}
+#hint{background:var(--soft);color:#203d7b;padding:.8rem 1rem;border-radius:.6rem;margin-top:.7rem}
+.bar,.pages{justify-content:space-between;gap:.6rem}
+.toggle{font-size:.93rem;font-weight:600;gap:.55rem}
+.toggle input{width:1.15rem;height:1.15rem;accent-color:var(--blue);margin:0}
+#resultbar{padding:1rem 1.2rem .8rem}
+#summary{font-size:1.1rem;font-weight:700;line-height:1.4;color:var(--ink);margin:0}
+#detail{font-size:.9rem}
+#notice{padding:1.2rem;margin:0;background:var(--soft);color:#223f7c}
+table{width:100%;table-layout:fixed;border-spacing:0;text-align:left;font-size:.95rem}
+th,td{padding:.75rem 1.2rem;vertical-align:top;overflow-wrap:anywhere;border-top:1px solid #dde4f0;white-space:pre-wrap}
+thead{color:#465777;background:#f4f7fc;font-size:.86rem}
+th:first-child{width:22%}
+td{font-family:ui-monospace,Consolas,monospace}
+th span{display:inline-block;background:#fff0db;border:1px solid #f3cd98;color:var(--warm);font:600 .78rem/1.5 system-ui,sans-serif;padding:.08rem .42rem;border-radius:.45rem;margin-left:.6rem}
+th .same{color:#3c536f;background:#f3f6fc;border-color:#d5dfed}
+tr.diff td:last-child{background:#fffaf2}
+td em{color:#536380;font:italic .9rem system-ui,sans-serif}
+td small{display:block;font:normal .78rem/1.5 system-ui,sans-serif;color:#5b4861}
+.pages{border-top:1px solid #dae2f1;padding:.85rem 1.2rem}
+.pages button{min-width:5rem}
+details{font-size:.94rem;color:var(--note)}
+summary{font-weight:650;padding:.68rem 0;color:var(--ink)}
+footer{padding:0 0 1.5rem;color:var(--note);font-size:.93rem}
+a{color:#1942ac;text-underline-offset:.15em}
+footer a{display:inline-flex;align-items:center;margin-right:1.25rem}
+[hidden]{display:none!important}
+@media(max-width:700px){
+main,footer{width:calc(100% - 1.35rem)}
+header{padding:1.25rem .25rem 1rem}
+.pad,#resultbar,.pages{padding:.88rem}
+.inputs{grid-template-columns:1fr;gap:.52rem}
+nav{gap:.5rem}
+nav button{flex:1;padding:.52rem .38rem}
+select{padding:.6rem .42rem}
+th,td{padding:.6rem .5rem;font-size:.9rem}
+th:first-child{width:30%}
+th[scope="row"]{padding-inline:.38rem}
+th span{display:block;margin:.19rem 0 0;width:fit-content;max-width:100%;font-size:.7rem;padding:.08rem .19rem}
+.pages{gap:.35rem}
+.pages button{min-width:44px;padding:.5rem .72rem}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#234ed0"/><path d="M6 12V6h6m4 0h6v6m0 4v6h-6m-4 0H6v-6M11 13.8l2.3 2.6 4.5-5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>QingKuang <span aria-hidden="true">·</span> Table check</div>
+<h1>Compare two tables by cell</h1>
+<p>Find the decimal point that disappeared or the date that slid one column left. Works offline in this tab.</p>
+</header>
+<section class="card pad" aria-label="Choose tables">
+<nav aria-label="Source">
+<button id="examplesMode" aria-pressed="true" aria-controls="examples">OCR samples</button>
+<button id="pasteMode" aria-pressed="false" aria-controls="userInput">My tables</button>
+</nav>
+<div id="examples">
+<div class="inputs">
+<label>Sample table<select id="sample"></select></label>
+<label>Saved result<select id="engine"><option value="win">Windows OCR · zh-Hans-CN</option><option value="pp">PP-OCRv5 · optional model</option></select></label>
+</div>
+<p id="hint"></p>
+<p class="caption">Saved outputs for eight synthetic tables from one Windows 10 PC. Only the Simplified Chinese system recognizer was installed. These are saved results. This page compares text and does not run OCR.</p>
+</div>
+<div id="userInput" hidden>
+<p>Copy a range from a spreadsheet into each box. Use tabs between cells and a new line for each row. Start both at A1.</p>
+<div class="inputs">
+<label>Expected<textarea id="expected" rows="5" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste the reference cells here"></textarea></label>
+<label>Actual<textarea id="actual" rows="5" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste the result to check"></textarea></label>
+</div>
+<div class="bar"><button id="compare" class="primary">Compare cells</button><button id="clear">Clear both</button></div>
+<p class="caption">Plain TSV only. No special handling for quotes or formulas. Up to 50,000 cells and 500,000 characters per box. No uploads or browser storage by this page.</p>
+</div>
+</section>
+<section class="card" aria-label="Comparison">
+<div id="resultbar" class="bar">
+<div role="status" aria-atomic="true"><h2 id="summary"></h2><p id="detail"></p></div>
+<label class="toggle"><input type="checkbox" id="diffOnly" checked>Differences only</label>
+</div>
+<p id="notice" hidden></p>
+<table id="results" aria-label="Cell addresses and values">
+<thead><tr><th scope="col">Cell</th><th scope="col">Expected</th><th scope="col">Actual</th></tr></thead>
+<tbody id="entries"></tbody>
+</table>
+<div class="pages" id="pages" hidden><button id="prev">Back</button><small id="range" aria-live="polite"></small><button id="next">Next</button></div>
+</section>
+<details class="card pad">
+<summary>How are blank cells and extra columns counted?</summary>
+<p>Each field is compared as text at its own address. An empty field is a cell. A missing field is a difference, even if the reference cell was blank. An extra field is listed separately and never increases the number of matches.</p>
+<p>Spaces, letter case, punctuation and leading zeroes count. A leading Unicode byte order mark and one final line break are ignored. The first row counts, including column names. Extra tabs at the end of a row are kept.</p>
+<p>Use a text export for dates and prices if your spreadsheet reformats them. For inputs with tabs or newlines inside individual cells, use a dedicated spreadsheet comparison tool.</p>
+</details>
+<noscript>Enable JavaScript in your browser to compare the two tables.</noscript>
+</main>
+<footer>
+<a href="https://github.com/ScalarCore/QingKuang/tree/main/docs/ocr-check">Images &amp; raw results</a>
+<a href="https://github.com/ScalarCore/QingKuang">QingKuang on GitHub</a>
+<a href="https://nerionx.com/en/?tool=qingkuang#products">More Windows tools</a>
+<details><summary>Privacy and MIT license</summary>
+<p>This check runs in your browser. Text you paste stays in the two input boxes until you clear them or leave the page. Your browser may restore form data if you reopen a tab. Use Clear both before closing a shared device. The links above open external sites.</p>
+<p>MIT License
+
+ Copyright (c) 2026 QingKuang contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.</p>
+</details>
+</footer>
+<script id="samples" type="application/json">
+{
+  "table-00": {
+    "expected": "Product\tPrice\tStock\tShips from\tDate\nWool scarf\t990.12\t427\tOrlando\t2026-01-10\nGlass vase\t454.60\t8033\tTucson\t2026-09-07\nLeather wallet\t292.32\t7218\tDetroit\t2026-07-08\nHumidifier\t107.12\t3686\tMemphis\t2026-11-01\nJump rope\t310.55\t6544\tPhoenix\t2026-06-22\n",
+    "win": "Product\tPrice\tStock\tShips什om\tDate\nWO创scarf\t99012\t427\tOrlando\t2026．01 · 10\nGlass vase\t454．60\t8033\tTucson\t2026 · 09 · 07\nLeather wallet\t292，32\t7218\tDetroit\t2026 · 07 · 08\nHumidifier\t107．12\t36\tMemphis\t2026 · 11 · 01\nJump rope\t31055\t6544\tPhoenix\t2026．06 · 22\n",
+    "pp": "Product\tPrice\tStock\tShips from\tDate\nWool scarf\t990.12\t427\tOrlando\t2026-01-10\nGlass vase\t454.60\t8033\tTucson\t2026-09-07\nLeather wallet\t292.32\t7218\tDetroit\t2026-07-08\nHumidifier\t107.12\t3686\tMemphis\t2026-11-01\nJump rope\t310.55\t6544\tPhoenix\t2026-06-22\n"
+  },
+  "table-01": {
+    "expected": "商品\t单价\t库存\t发货地\t日期\n挂钟\t197.96\t2291\t贵阳\t2026-07-16\n不锈钢炒锅\t637.72\t3145\t福州\t2026-10-22\n露营帐篷\t193.76\t5624\t哈尔滨\t2026-04-17\n儿童积木\t703.32\t7708\t重庆\t2026-07-09\n跳绳\t917.99\t5808\t重庆\t2026-09-18\n羊毛围巾\t8.83\t8341\t哈尔滨\t2026-06-17\n硅胶刮刀\t973.16\t8537\t武汉\t2026-02-21\n",
+    "win": "\t单价\t\t发货地\t日期\n挂钟\t197，96\t2291\t贵阳\t2026一07一16\n不锈钢炒锅\t63772\t3145\t福州\t2026一10一22\n露营帐等\t19376\t5624\t哈尔滨\t2026一04一17\n儿童积木\t70332\t7708\t\t2026一07一09\n跳绳\t917，99\t5808\t\t2026一09一18\n羊毛围巾\t8，83\t8341\t哈尔滨\t2026一06一17\n硅胶刮刀\t973口6\t8537\t武汉\t2026一02一21\n",
+    "pp": "商品\t单价\t库存\t发货地\t日期\n挂钟\t197.96\t2291\t贵阳\t2026-07-16\n不锈钢炒锅\t637.72\t3145\t福州\t2026-10-22\n露营帐篷\t193.76\t5624\t哈尔滨\t2026-04-17\n儿童积木\t703.32\t7708\t重庆\t2026-07-09\n跳绳\t917.99\t5808\t重庆\t2026-09-18\n羊毛围巾\t8.83\t8341\t哈尔滨\t2026-06-17\n硅胶刮刀\t973.16\t8537\t武汉\t2026-02-21\n"
+  },
+  "table-02": {
+    "expected": "Product\tPrice\tStock\tShips from\tDate\nFrying pan\t429.39\t5729\tPhoenix\t2026-05-02\nKeyboard\t607.80\t1106\tDetroit\t2026-07-05\nHumidifier\t284.15\t935\tAtlanta\t2026-03-23\nJump rope\t58.33\t4620\tOrlando\t2026-07-01\nLeather wallet\t24.89\t5007\tOrlando\t2026-02-07\n",
+    "win": "Product\tPrice\tStock\tShips什om\tDate\nFrying pan\t429，39\t5729\tPhoenix\t2026．05 · 02\nKeyboard\t607．80\t11\tDetroit\t2026 · 07 · 05\nHumidifier\t284．15\t935\tAtlanta\t2026 · 03 · 23\nJump rope\t5 \u0026 33\t4620\tOrlando\t2026．07 · 01\nLeather wallet\t24，89\t5007\tOrlando\t2026．02 · 07\n",
+    "pp": "Product\tPrice\tstock\tShips from\tDate\nFrying pan\t429.39\t5729\tPhoenix\t2026-05-02\nKeyboard\t607.80\t1106\tDetroit\t2026-07-05\nHumidifier\t284.15\t935\tAtlanta\t2026-03-23\nJump rope\t58.33\t4620\tOrlando\t2026-07-01\nLeather wallet\t24.89\t5007\tOrlando\t2026-02-07\n"
+  },
+  "table-03": {
+    "expected": "Product\tPrice\tStock\tShips from\tDate\nRubber spatula\t612.64\t4789\tAtlanta\t2026-02-15\nJump rope\t680.46\t2293\tHouston\t2026-12-05\nFrying pan\t361.18\t1115\tHouston\t2026-07-07\nHumidifier\t491.74\t1086\tDetroit\t2026-01-20\nLeather wallet\t743.84\t8098\t\t2026-04-12\n",
+    "win": "Product\tPrice\tStock\tShips fro m\tDate\nRubber spatula\t612，64\t4789\tAtlanta\t2026一02 · 15\nJump rope\t680，46\t2293\tHouston\t2026 · 12 · 05\nFrying pan\t361，18\t1115\tHouston\t2026一07 · 07\nHumidifier\t491，74\t1086\tDetroit\t2026一01 · 20\nLeather wallet\t743，84\t8098\t\t2026一04 · 12\n",
+    "pp": "Product\tPrice\tStock\tShips from\tDate\nRubber spatula\t612.64\t4789\tAtlanta\t2026-02-15\nJump rope\t680.46\t2293\tHouston\t2026-12-05\nFrying pan\t361.18\t1115\tHouston\t2026-07-07\nHumidifier\t491.74\t1086\tDetroit\t2026-01-20\nLeather wallet\t743.84\t8098\t\t2026-04-12\n"
+  },
+  "table-04": {
+    "expected": "商品\t单价\t库存\t发货地\t日期\n真皮钱包\t471.22\t6525\t贵阳\t2026-05-09\n挂钟\t944.21\t2628\t贵阳\t2026-10-05\n遮光窗帘\t350.21\t9789\t武汉\t2026-09-12\n羊毛围巾\t697.31\t5623\t武汉\t2026-12-09\n硅胶刮刀\t324.60\t3850\t武汉\t2026-01-28\n露营帐篷\t408.87\t5239\t南京\t2026-03-17\n不锈钢炒锅\t744.86\t3013\t兰州\t2026-11-22\n机械键盘\t211.42\t3444\t武汉\t2026-05-12\n玻璃花瓶\t95.88\t701\t南京\t2026-03-01\n",
+    "win": "\t单价\t\t发货地\t日期\n真皮钱包\t471．22\t6525\t贵阳\t2026 · 05 · 09\n挂钟\t9．21\t2628\t贵阳\t2026 · 10一05\n遮光窗帘\t350．21\t9789\t武汉\t2026 · 09 · 1 2\n羊毛围巾\t69731\t5623\t\t2026 · 1 2 · 09\n硅胶刮刀\t324．60\t3850\t\t2026 · 01 · 28\n露营帐篷\t408．87\t5239\t\t2026 · 03 · 17\n不钅秀钢炒锅\t7．86\t3013\t\t2026 · 1 1 · 22\n扌:JLi戒键盘\t211．42\t3444\t\t2026 · 05 · 1 2\n玻璃花并瓦\t95．88\t701\t\t2026 · 03一01\n",
+    "pp": "商品\t单价\t库存\t发货地\t日期\n真皮钱包\t471.22\t6525\t贵阳\t2026-05-09\n挂钟\t944.21\t2628\t贵阳\t2026-10-05\n遮光窗帘\t350.21\t9789\t武汉\t2026-09-12\n羊毛围巾\t697.31\t5623\t武汉\t2026-12-09\n硅胶刮刀\t324.60\t3850\t武汉\t2026-01-28\n露营帐篷\t408.87\t5239\t南京\t2026-03-17\n不锈钢炒锅\t744.86\t3013\t兰州\t2026-11-22\n机械键盘\t211.42\t3444\t武汉\t2026-05-12\n玻璃花瓶\t95.88\t701\t南京\t2026-03-01\n"
+  },
+  "table-05": {
+    "expected": "商品\t单价\t库存\t发货地\t日期\n露营帐篷\t461.22\t2392\t重庆\t2026-01-10\n真皮钱包\t834.58\t2755\t广州\t2026-09-05\n不锈钢炒锅\t393.58\t1220\t\t2026-05-15\n挂钟\t352.15\t8686\t重庆\t2026-07-04\n空气加湿器\t997.46\t8752\t武汉\t2026-01-08\n硅胶刮刀\t320.59\t8703\t\t2026-06-20\n儿童积木\t879.95\t7221\t武汉\t2026-10-06\n跳绳\t692.22\t1768\t贵阳\t2026-09-06\n羊毛围巾\t15.69\t6978\t兰州\t2026-01-06\n",
+    "win": "商品\t单价\t\t发货地\t日期\n露营帐等\t461，22\t2392\t\t2026一01一10\n真皮钱包\t834，58\t2755\t\t2026一09一05\n不锈钢炒锅\t393，58\t1220\t\t2026一05一1 5\n挂钟\t352，15\t8686\t\t2026一07一04\n分气加湿器\t997，46\t8752\t武汉\t2026一01一08\n硅胶刮刀\t320，59\t8703\t\t2026一06一20\n丿IJ童积木\t879，95\t7221\t武汉\t2026一10一06\n\t692，22\t1768\t贵阳\t2026一09一06\n羊毛围巾\t1 5，69\t6978\t\t2026一01一06\n",
+    "pp": "商品\t单价\t库存\t发货地\t日期\n露营帐篷\t461.22\t2392\t重庆\t2026-01-10\n真皮钱包\t834.58\t2755\t广州\t2026-09-05\n不锈钢炒锅\t393.58\t1220\t\t2026-05-15\n挂钟\t352.15\t8686\t重庆\t2026-07-04\n空气加湿器\t997.46\t8752\t武汉\t2026-01-08\n硅胶刮刀\t320.59\t8703\t\t2026-06-20\n儿童积木\t879.95\t7221\t武汉\t2026-10-06\n跳绳\t692.22\t1768\t贵阳\t2026-09-06\n羊毛围巾\t15.69\t6978\t兰州\t2026-01-06\n"
+  },
+  "table-06": {
+    "expected": "商品\t单价\t库存\t发货地\t日期\n儿童积木\t729.26\t7628\t\t2026-09-25\n跳绳\t177.48\t2614\t南京\t2026-03-16\n真皮钱包\t809.48\t2846\t福州\t2026-12-23\n硅胶刮刀\t559.23\t107\t重庆\t2026-09-13\n羊毛围巾\t328.36\t374\t南京\t2026-10-09\n玻璃花瓶\t827.87\t1789\t哈尔滨\t2026-09-05\n遮光窗帘\t330.37\t8915\t\t2026-09-18\n",
+    "win": "\t单价\t\t发货地\t日期\n儿童积木\t729．26\t7628\t\t2026 · 09 · 25\n\t177．48\t2614\t\t2026 · 03 · 1 6\n真皮钱包\t809．48\t2846\t福州\t2026 · 12 · 23\n硅胶刮刀\t559．23\t107\t\t2026 · 09 · 1 3\n羊毛围巾\t32836\t374\t\t2026 · 10一09\n玻璃花瓶\t827．87\t1789\t哈尔滨\t2026 · 09一05\n遮光窗帘\t33037\t8915\t\t2026 · 09 · 18\n",
+    "pp": "商品\t单价\t库存\t发货地\t日期\n儿童积木\t729.26\t7628\t\t2026-09-25\n跳绳\t177.48\t2614\t南京\t2026-03-16\n真皮钱包\t809.48\t2846\t福州\t2026-12-23\n硅胶刮刀\t559.23\t107\t重庆\t2026-09-13\n羊毛围巾\t328.36\t374\t南京\t2026-10-09\n玻璃花瓶\t827.87\t1789\t哈尔滨\t2026-09-05\n遮光窗帘\t330.37\t8915\t\t2026-09-18\n"
+  },
+  "table-07": {
+    "expected": "Product\tPrice\tStock\tShips from\tDate\nGlass vase\t76.85\t106\tMemphis\t2026-01-03\nLeather wallet\t577.73\t736\tMemphis\t2026-08-19\nWall clock\t277.49\t2234\t\t2026-05-25\nBuilding blocks\t662.98\t8448\tPhoenix\t2026-03-26\nFrying pan\t276.70\t5444\tHouston\t2026-12-26\nKeyboard\t121.69\t1040\tOakland\t2026-11-03\nJump rope\t954.42\t747\tDetroit\t2026-02-19\n",
+    "win": "Pro du ct\t\tStock\tShips fro m\tDate\nGlass vase\t76．85\t106\tMemphis\t2026一01一03\nLeather wall et\t577．73\t736\tMemphis\t2026一08一19\nWall clock\t277．49\t2234\t\t2026一05一25\nBuilding blocks\t662，98\t8448\tPhoenix\t2026一03一26\nFIYing pan\t276，70\t5444\tHouston\t2026一12 · 26\nKeyboard\t12L69\t1040\tOakland\t2026一11一03\nJump rope\t954，42\t747\tDetroit\t2026一02一19\n",
+    "pp": "Product\tPrce\tStock\tShips from\t[aew\nGlass vase\t76.85\t106\tMemphis\t2026-01-03\nLeather wallet\t577.73\t736\tMemphis\t2026-08-19\nWall clock\t277.49\t2234\t\t2026-05-25\nBuilding blocks\t662.98\t8448\tPhoenix\t2026-03-26\nFrying pan\t276.70\t5444\tHouston\t2026-12-26\nKeyboard\t121.69\t1040\tOakland\t2026-11-03\nJump rope\t954.42\t747\tDetroit\t2026-02-19\n"
+  }
+}
+</script>
+<script>
+'use strict';
+function rows(text) {
+  if (text.length > 500000) throw new Error('Keep each table to 500,000 characters or fewer.');
+  let content = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (content === '') return [];
+  if (content.endsWith('\n')) content = content.slice(0, -1);
+  const rows = [];
+  let count = 0;
+  for (const line of content.split('\n')) {
+    const fields = line.split('\t');
+    count += fields.length;
+    if (count > 50000) throw new Error('Each table can contain at most 50,000 cells.');
+    rows.push(fields);
+  }
+  return rows;
+}
+function column(number) {
+  let name = '';
+  while (number > 0) {
+    number--;
+    name = String.fromCharCode(65 + number % 26) + name;
+    number = Math.floor(number / 26);
+  }
+  return name;
+}
+function compare(reference, candidate) {
+  const left = rows(reference), right = rows(candidate);
+  const result = {all: [], diffs: [], Match: 0, Changed: 0, Missing: 0, Extra: 0, total: 0};
+  for (let r = 0; r < Math.max(left.length, right.length); r++) {
+    const a = left[r] || [], b = right[r] || [];
+    result.total += a.length;
+    for (let c = 0; c < Math.max(a.length, b.length); c++) {
+      const key = c >= a.length ? 'Extra' : c >= b.length ? 'Missing' : a[c] === b[c] ? 'Match' : 'Changed';
+      const item = {address: column(c+1) + (r+1), a: a[c], b: b[c], key};
+      result[key]++;
+      result.all.push(item);
+      if (key !== 'Match') result.diffs.push(item);
+    }
+  }
+  return result;
+}
+
+const $ = id => document.getElementById(id);
+const samples = JSON.parse($('samples').textContent);
+let report, page = 0;
+const pageSize = 20;
+const fmt = n => n.toLocaleString('en-US');
+
+function element(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function valueCell(value) {
+  const cell = element('td');
+  if (value === undefined || value === '') {
+    cell.append(element('em', value === undefined ? 'No cell' : 'Blank'));
+  } else {
+    cell.textContent = value;
+    if (/(^\s|\s$|  |\u00a0|\u200b)/u.test(value)) {
+      cell.append(element('small', fmt(Array.from(value).length) + ' characters · check spacing'));
+    }
+  }
+  return cell;
+}
+function render() {
+  const records = report ? ($('diffOnly').checked ? report.diffs : report.all) : [];
+  const start = page * pageSize;
+  $('entries').replaceChildren();
+  $('notice').hidden = records.length > 0 || !report;
+  $('notice').textContent = report && !report.diffs.length
+    ? 'Every cell matches. Turn off “Differences only” to inspect the whole table.' : '';
+  $('results').hidden = records.length === 0;
+  $('pages').hidden = records.length <= pageSize;
+  $('range').textContent = fmt(start+1) + '–' + fmt(Math.min(start+pageSize, records.length)) + ' of ' + fmt(records.length);
+  $('prev').disabled = page === 0;
+  $('next').disabled = start + pageSize >= records.length;
+  for (const item of records.slice(start, start + pageSize)) {
+    const matching = item.key === 'Match';
+    const row = element('tr', undefined, matching ? '' : 'diff');
+    const label = element('th', item.address + ' ');
+    label.scope = 'row';
+    label.append(element('span', item.key, matching ? 'same' : ''));
+    row.append(label, valueCell(item.a), valueCell(item.b));
+    $('entries').append(row);
+  }
+}
+function reset(title, help) {
+  report = null;
+  page = 0;
+  $('summary').textContent = title;
+  $('detail').textContent = help;
+  $('diffOnly').disabled = true;
+  render();
+}
+function update(a, b) {
+  try {
+    report = compare(a,b);
+    if (!report.total) return reset('Add a reference table', 'Paste at least one row into Expected.');
+    page = 0;
+    $('summary').textContent = fmt(report.Match) + ' of ' + fmt(report.total) + ' expected cells match';
+    $('detail').textContent = fmt(report.Changed) + ' changed · ' + fmt(report.Missing) + ' missing · ' + fmt(report.Extra) + ' extra';
+    $('diffOnly').disabled = false;
+    render();
+  } catch (error) {
+    reset('Check the input size', error.message);
+  }
+}
+function showSample() {
+  const id = $('sample').value;
+  const s = samples[id];
+  const engine = $('engine').value;
+  let hint = 'Check the headers as well as the values. Switch the saved result to see what changed.';
+  if (id === 'table-00') hint = engine === 'win'
+    ? 'Look at B2. The wool scarf went from 990.12 to 99012 when the decimal point disappeared.'
+    : 'The price in B2 kept its decimal point. Switch to Windows OCR to see the other reading.';
+  if (id === 'table-07') hint = 'D4 should be blank and E4 should hold the date. Turn off “Differences only” to check the wall clock row.';
+  if (id === 'table-02' && engine === 'pp') hint = 'Check C1. The header lost a capital letter. Case counts in this comparison.';
+  $('hint').textContent = hint;
+  update(s.expected, s[engine]);
+}
+function custom() {
+  const a = $('expected').value, b = $('actual').value;
+  if (!a || !b) return reset('Paste two tables', 'The inputs stay in this tab when you switch to the samples.');
+  update(a,b);
+}
+function mode(isExample) {
+  $('examplesMode').setAttribute('aria-pressed', String(isExample));
+  $('pasteMode').setAttribute('aria-pressed', String(!isExample));
+  $('examples').hidden = !isExample;
+  $('userInput').hidden = isExample;
+  if (isExample) showSample();
+  else custom();
+}
+for (const id of Object.keys(samples)) {
+  const label = id === 'table-00' ? '00 · Wool scarf price' :
+    id === 'table-07' ? '07 · Missing city' :
+    id.slice(-2) + (samples[id].expected.startsWith('Product') ? ' · English' : ' · Simplified Chinese');
+  $('sample').add(new Option(label, id));
+}
+$('examplesMode').onclick = () => mode(true);
+$('pasteMode').onclick = () => mode(false);
+$('sample').onchange = $('engine').onchange = showSample;
+$('expected').oninput = $('actual').oninput = () => reset('Ready to compare', 'Choose Compare cells to refresh the results.');
+$('compare').onclick = custom;
+$('clear').onclick = () => {
+  $('expected').value = $('actual').value = '';
+  custom();
+  $('expected').focus();
+};
+$('diffOnly').onchange = () => { page = 0; render(); };
+function go(delta) {
+  page += delta;
+  render();
+  $('summary').tabIndex = -1;
+  $('summary').focus({preventScroll: true});
+  $('resultbar').scrollIntoView({block:'start'});
+}
+$('next').onclick = () => go(1);
+$('prev').onclick = () => go(-1);
+mode(true);
+</script>
+</body>
+</html>

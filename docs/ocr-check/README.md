@@ -14,6 +14,16 @@ Look at the **Wall clock** row. **D4 should be empty** and **E4 should contain 2
 
 Try a second check with [table-00](table-00.png). The price of the wool scarf in B2 is **990.12**. We saw `99012` in the [Windows OCR output on this PC](observed/windows-zh/table-00.tsv). Even a neat-looking row needs a check against the image.
 
+## Compare two tables offline
+
+[Open the table checker](https://nerionx.com/en/guides/qingkuang/compare/) · [Single HTML file on GitHub](compare.html)
+
+Select **My tables** and paste two spreadsheet ranges, with the top-left cell of each treated as A1. Choose **Compare cells**. Try removing a tab from a row with an empty field. The checker shows which value moved and which cell disappeared.
+
+For offline use, select **Download offline HTML** in the [guide](https://nerionx.com/en/guides/qingkuang/#ocr-check) or open the file above and click GitHub’s **Download raw file**. Open the saved HTML in your browser. It includes all eight answer keys and both sets of results. JavaScript runs locally without dependencies. No OCR models are loaded.
+
+Use plain tab-separated text without tabs or newlines inside a field. Each box accepts up to 50,000 cells and 500,000 characters. Extra cells are reported separately. Clear both boxes before closing a shared browser.
+
 ## Inspect the results without installing an OCR model
 
 There are eight synthetic test images, four in English and four in Simplified Chinese. The [answer key](truth.txt) has 40 header cells and 270 data cells, including six blanks. The matching `.clean.png` files are backgrounds for the text-removal test. No customer data is used.
@@ -63,6 +73,10 @@ fs::write(folder.join(format!("{name}-{engine}.tsv")), String::from_utf16_lossy(
 </details>
 
 ## 中文
+
+[比较两份表格](https://nerionx.com/en/guides/qingkuang/compare/) · [在中文指南下载单文件离线版](https://nerionx.com/guides/qingkuang/#ocr-check)
+
+打开后选 **My tables**，把原表和识别结果分别粘贴到 **Expected** 和 **Actual**，点 **Compare cells**。按 A1 起始地址逐格对照，空格、空单元格和缺列分开处理。每个输入框最多 5 万个单元格、50 万个字符。使用制表符分列，单元格内部不要带制表符或换行。页面内置 8 张表的答案和 16 份识别结果，在本地对照，不运行 OCR。
 
 [打开样例图](table-07.png)，按 `Ctrl + Shift + A` 框选整个表格，按 `O` 识别，点击「复制全部」，从空表 A1 粘贴。看第四行，D4 发货地应为空，日期应在 E4。再用[另一张图](table-00.png)检查 B2 的价格是否为 `990.12`。导入时按制表符分列，保留连续的分隔符，先按文本核对。
 
