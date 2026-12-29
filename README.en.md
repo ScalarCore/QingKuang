@@ -35,6 +35,8 @@ Press **`Ctrl + Shift + A`** and drag to select a region.
 
 Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
+[Does a blank cell stay blank when you paste?](docs/ocr-check/) Try the five-column test image or compare both local OCR paths on eight sample tables.
+
 The demo uses the default Chinese interface. [About](docs/about-en.png) links to the product site and [the Windows tool catalog](https://nerionx.com/en/?tool=qingkuang#products).
 
 <details>
