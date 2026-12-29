@@ -2,6 +2,10 @@
 
 [中文](#中文) · [Download QingKuang](https://github.com/ScalarCore/QingKuang/releases/latest) · [Switch to English](../../README.en.md#start-in-english)
 
+**[Compare the two saved outputs in your browser](https://nerionx.com/en/guides/qingkuang/#ocr-check)** · [中文逐格对照](https://nerionx.com/guides/qingkuang/#ocr-check)
+
+Check what happened to the decimal point or see the date next to a missing city. You can paste your own result for either sample. The page compares the text locally.
+
 **Try it with your own OCR tool.** Open the [full-size test image](table-07.png), select the entire table and copy its text into a blank sheet starting at A1. In QingKuang, press `Ctrl + Shift + A`, drag, then press `O`. The **Copy all** button leaves the result open for checking.
 
 Look at the **Wall clock** row. **D4 should be empty** and **E4 should contain 2026-05-25**. If your spreadsheet has an import dialog, choose tab as the separator, keep consecutive tabs separate and import the columns as text. Dates and decimals can otherwise change during import.

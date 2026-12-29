@@ -1,8 +1,8 @@
 # <img src="assets/qingkuang.svg" width="36" alt=""> 轻框截图 · Windows 截图工具与录屏软件
 
-**[English quick start](README.en.md#start-in-english)** · [60-second demo](https://youtu.be/VihlXxjdUpk) · [Windows downloads](https://github.com/ScalarCore/QingKuang/releases/latest)
+**[English quick start](README.en.md#start-in-english)** · [Windows downloads](https://github.com/ScalarCore/QingKuang/releases/latest) · [Pin a snip in 21 seconds](https://www.youtube.com/shorts/Zd1_9yHDEbs) · [Try the OCR table test](https://nerionx.com/en/guides/qingkuang/#ocr-check)
 
-QingKuang is a free, open-source Windows screenshot tool written in Rust. Select a region and press **T** to keep it above other windows.
+QingKuang is a free, open-source Windows screenshot tool written in Rust. Press `Ctrl + Shift + A`, drag around an error message, then press **T**. Close the dialog and the snip stays on top.
 
 免费开源 · Rust · Windows x64 · [MIT](LICENSE)
 
@@ -26,7 +26,7 @@ v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可�
 
 截图默认只在内存中编辑，不自动保存或记录截图历史。OCR 在本机进行，增强模型按需下载。使用翻译时，识别文字会发送给所选服务。
 
-[表格截图粘贴后会串列吗？](docs/ocr-check/#中文) 拿 8 张中英文样例核对空白格和小数点，查看两种本地识别结果。
+[表格截图粘贴后会串列吗？](https://nerionx.com/guides/qingkuang/#ocr-check) 对照两份实测结果，点开标错的单元格看原文。也可以用自己的 OCR 试一试。[8 张样例和复测方法](https://github.com/ScalarCore/QingKuang/tree/main/docs/ocr-check#中文)
 
 默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，也可以打开 [NerionX 软件工具墙](https://nerionx.com/?tool=qingkuang#products)。
 

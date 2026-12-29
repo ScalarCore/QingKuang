@@ -21,7 +21,7 @@ Both v0.1.4 downloads are unsigned. The portable ZIP is **649,791 bytes**. The e
 
 </details>
 
-**[One-minute walkthrough](https://youtu.be/VihlXxjdUpk)** · [中文实录](https://www.bilibili.com/video/BV1SP2gzVEsX/) · [Try ten scroll distances on the same image](docs/scroll-demo.md#english)
+[Pin a screenshot in 21 seconds](https://www.youtube.com/shorts/Zd1_9yHDEbs) · **[One-minute walkthrough](https://youtu.be/VihlXxjdUpk)** · [中文实录](https://www.bilibili.com/video/BV1SP2gzVEsX/) · [Try ten scroll distances on the same image](docs/scroll-demo.md#english)
 
 Press **`Ctrl + Shift + A`** and drag to select a region.
 
@@ -35,7 +35,9 @@ Press **`Ctrl + Shift + A`** and drag to select a region.
 
 Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
-[Does a blank cell stay blank when you paste?](docs/ocr-check/) Try the five-column test image or compare both local OCR paths on eight sample tables.
+**[Can your OCR keep a blank cell in place?](https://nerionx.com/en/guides/qingkuang/#ocr-check)** Try two screenshots in your browser. Click a marked cell to see what went wrong. You can also paste the result from your own reader. The comparison runs in your tab. [Eight samples and raw results](docs/ocr-check/README.md)
+
+If a pinned snip saved you an Alt+Tab, a star helps other Windows users find QingKuang. If something broke, [tell us what happened](https://github.com/ScalarCore/QingKuang/issues) with your Windows version and display scaling. Please omit private screenshots.
 
 The demo uses the default Chinese interface. [About](docs/about-en.png) links to the product site and [the Windows tool catalog](https://nerionx.com/en/?tool=qingkuang#products).
 
