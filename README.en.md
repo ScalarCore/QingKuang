@@ -22,7 +22,16 @@ Press **`Ctrl + Shift + A`** and drag to select a region.
 
 Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
-The recording shows the default Chinese interface. To switch to English, right-click the tray icon, open **设置 → 通用**, choose **English** under **界面语言**, and click **保存**. [About](docs/about-en.png) links to the product site and [more tools](https://nerionx.com/en/#products).
+The recording shows the default Chinese interface. To switch to English, right-click the tray icon, open **设置 → 通用**, choose **English** under **界面语言**, and click **保存**. [About](docs/about-en.png) links to the product site and [the Windows tool catalog](https://nerionx.com/en/?tool=qingkuang#products).
+
+<details>
+<summary>How do I get a long screenshot onto a second PC?</summary>
+
+Save the PNG. On a trusted local network, open QingFerry on both Windows PCs, send the file and accept it on the other PC. QingFerry is a separate free download.
+
+Our [Windows tools](https://nerionx.com/en/?tool=qingkuang#products) also include QingPing for display settings, QingKey for file search, QingDraft for Markdown, QingUninstall for app removal, Zhijian PDF and QingShi Start Menu. These six have free basic features and optional paid upgrades. The catalog also links to our [free browser games on itch.io](https://nerionx.com/en/games/).
+
+</details>
 
 [Build from source](#windows-build) · [MIT license](LICENSE)
 

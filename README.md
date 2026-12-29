@@ -22,7 +22,16 @@ v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可�
 
 截图默认只在内存中编辑，不自动保存或记录截图历史。OCR 在本机进行，增强模型按需下载。使用翻译时，识别文字会发送给所选服务。
 
-默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，或通过「更多工具」找到轻屏护眼、轻启键和 [NerionX](https://nerionx.com/)。
+默认简体中文，支持英文。[关于页](docs/about-zh.png)可直达轻框官网，也可以打开 [NerionX 软件工具墙](https://nerionx.com/?tool=qingkuang#products)。
+
+<details>
+<summary>要把长截图传到另一台电脑？看看其他独立工具</summary>
+
+同一个可信局域网里，两台 Windows 电脑都打开轻传舟。把存好的 PNG 发过去，在另一端确认接收就行。轻传舟免费，单独下载。
+
+[工具墙](https://nerionx.com/?tool=qingkuang#products)上还有轻屏护眼（亮度与色温）、轻启键（文件搜索）、轻写笺（Markdown）、轻卸（卸载与缓存核对）、纸简 PDF 和轻始开始菜单。这六款有免费基础功能和可选的付费功能。想歇会儿，可以从墙顶进 [itch.io 小游戏专区](https://nerionx.com/games/)。
+
+</details>
 
 [从源码构建](#构建) · [Windows 打包](packaging/README.md) · [MIT 许可](LICENSE)
 
