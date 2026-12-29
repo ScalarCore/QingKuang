@@ -1,12 +1,25 @@
 # <img src="assets/qingkuang.svg" width="36" alt=""> QingKuang · Windows screenshot tool & screen recorder
 
-Free and open source · Rust · Windows x64 · [简体中文](README.md)
+Free and open source · [MIT](LICENSE) · Rust · Windows x64 · [简体中文](README.md)
 
-**Capture once, then choose what to do.** Pin a reference above your editor, copy a table into Excel with local OCR, or record a region as MP4 or GIF.
+**Keep the error message after you close the dialog.** Press `Ctrl + Shift + A`, draw a box around the error and press **T**. Your snip stays above the other windows. Scroll over it to resize. Double-click to dismiss.
+
+## Start in English
 
 **[Download installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [SHA-256](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/)**
 
-v0.1.4 is unsigned. Both downloads are under 650 KB. Enhanced OCR models are optional and downloaded separately.
+Both v0.1.4 downloads are unsigned. The portable ZIP is **649,791 bytes**. The extracted executable is about **1.1 MiB**. Enhanced OCR is an optional download of about 34 MiB.
+
+1. Run the installer or extract the **whole ZIP** to a writable folder and launch `QingKuang.exe`. Look for the blue icon in the Windows notification area, including the hidden icons menu.
+2. Right-click the icon and select **设置** (Settings). Stay on **通用** (General), the first tab.
+3. Change **界面语言** from **简体中文** to **English**, then click the blue **保存** (Save) button.
+
+<details>
+<summary>Show me the language selector in the Chinese interface</summary>
+
+<img src="docs/language-settings.webp" width="596" alt="In the first tab, change the dropdown beside 界面语言. The blue button at bottom right saves your choice.">
+
+</details>
 
 **[One-minute walkthrough](https://youtu.be/VihlXxjdUpk)** · [中文实录](https://www.bilibili.com/video/BV1SP2gzVEsX/) · [Try ten scroll distances on the same image](docs/scroll-demo.md#english)
 
@@ -22,7 +35,7 @@ Press **`Ctrl + Shift + A`** and drag to select a region.
 
 Screenshots stay in memory by default. OCR runs locally, with optional enhanced models downloaded separately. Translation sends recognized text to your chosen service.
 
-The recording shows the default Chinese interface. To switch to English, right-click the tray icon, open **设置 → 通用**, choose **English** under **界面语言**, and click **保存**. [About](docs/about-en.png) links to the product site and [the Windows tool catalog](https://nerionx.com/en/?tool=qingkuang#products).
+The demo uses the default Chinese interface. [About](docs/about-en.png) links to the product site and [the Windows tool catalog](https://nerionx.com/en/?tool=qingkuang#products).
 
 <details>
 <summary>How do I get a long screenshot onto a second PC?</summary>
@@ -37,7 +50,7 @@ Our [Windows tools](https://nerionx.com/en/?tool=qingkuang#products) also includ
 
 ## Getting started
 
-Start the installed app from the Start menu, or extract the portable ZIP into a writable folder and run `QingKuang.exe`. The app lives in the notification area. Right-click its icon for settings, language, hotkeys and startup options.
+Click the tray icon if another app already uses your capture shortcut. Right-click to change shortcuts or startup options.
 
 | Task | Default controls |
 | --- | --- |

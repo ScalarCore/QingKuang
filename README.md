@@ -1,6 +1,10 @@
 # <img src="assets/qingkuang.svg" width="36" alt=""> 轻框截图 · Windows 截图工具与录屏软件
 
-免费开源 · Rust · Windows x64 · [English](README.en.md)
+**[English quick start](README.en.md#start-in-english)** · [60-second demo](https://youtu.be/VihlXxjdUpk) · [Windows downloads](https://github.com/ScalarCore/QingKuang/releases/latest)
+
+QingKuang is a free, open-source Windows screenshot tool written in Rust. Select a region and press **T** to keep it above other windows.
+
+免费开源 · Rust · Windows x64 · [MIT](LICENSE)
 
 **框选一次，就能贴图、提取文字或录屏。** 写笔记时把参考图置顶，遇到表格用本地 OCR 识别后直接粘贴到 Excel，演示操作时只录选区。
 
@@ -8,7 +12,7 @@
 
 v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可按需另行下载。
 
-**[一分钟实录](https://www.bilibili.com/video/BV1SP2gzVEsX/)** · [English demo](https://youtu.be/VihlXxjdUpk) · [长截图怎么拼？拿同一张图试 10 种滚动距离](docs/scroll-demo.md)
+**[一分钟实录](https://www.bilibili.com/video/BV1SP2gzVEsX/)** · [长截图怎么拼？拿同一张图试 10 种滚动距离](docs/scroll-demo.md)
 
 按 **`Ctrl + Shift + A`** 拖出选区，再按一个键。
 
