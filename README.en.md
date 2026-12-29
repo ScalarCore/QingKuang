@@ -1,10 +1,18 @@
-# QingKuang · 轻框截图
+# <img src="assets/qingkuang.svg" width="36" alt=""> QingKuang · Windows screenshot tool & screen recorder
 
-**Screen capture, OCR, translation and recording in a 1.1 MB executable.** About 660 KB to download. Free, open source, and built in Rust for Windows x64.
+Free and open source · Rust · Windows x64 · [简体中文](README.md)
 
-[Windows installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [Releases and hashes](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/) · [简体中文](README.md)
+**Capture once, then choose what to do.** Pin a reference above your editor, copy a table into Excel with local OCR, or record a region as MP4 or GIF.
 
-Press **`Ctrl + Shift + A`** and drag. **`Enter`** copies the result. Press **`T`** to pin it beside your notes or **`V`** to record just that region.
+**[Download installer](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [Portable ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [SHA-256](https://github.com/ScalarCore/QingKuang/releases/latest) · [Website](https://qingkuang.nerionx.com/en/)**
+
+v0.1.4 is unsigned. Both downloads are under 650 KB. Enhanced OCR models are optional and downloaded separately.
+
+Press **`Ctrl + Shift + A`** and drag to select a region.
+
+| Copy | Pin to screen | Scrolling screenshot | Local OCR | Screenshot translation | Record MP4/GIF |
+| --- | --- | --- | --- | --- | --- |
+| `Enter` | `T` | `L` | `O` | `F` | `V` |
 
 [![QingKuang capture at real speed. Click to download the English demo.](docs/demo-en.webp)](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.3/QingKuang-EN.mp4)
 

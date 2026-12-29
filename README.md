@@ -1,10 +1,18 @@
-# 轻框截图 · QingKuang
+# <img src="assets/qingkuang.svg" width="36" alt=""> 轻框截图 · Windows 截图工具与录屏软件
 
-**主程序仅 1.1MB，截图、OCR、翻译、录屏全都有。** 下载包约 660KB。Windows x64，Rust 开发，免费开源。
+免费开源 · Rust · Windows x64 · [English](README.en.md)
 
-[下载安装版](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [便携版 ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [版本与校验](https://github.com/ScalarCore/QingKuang/releases/latest) · [轻框官网](https://qingkuang.nerionx.com/) · [English](README.en.md)
+**框选一次，就能贴图、提取文字或录屏。** 写笔记时把参考图置顶，遇到表格用本地 OCR 识别后直接粘贴到 Excel，演示操作时只录选区。
 
-按 **`Ctrl + Shift + A`** 框选，按 **`Enter`** 复制。要对照原图写笔记，按 **`T`** 把截图贴在桌面。想演示操作，按 **`V`** 录下选区。
+**[下载安装版](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-Setup-x64.exe) · [便携版 ZIP](https://github.com/ScalarCore/QingKuang/releases/download/v0.1.4/QingKuang-0.1.4-win-x64.zip) · [版本与校验](https://github.com/ScalarCore/QingKuang/releases/latest) · [官网](https://qingkuang.nerionx.com/)**
+
+v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可按需另行下载。
+
+按 **`Ctrl + Shift + A`** 拖出选区，再按一个键。
+
+| 复制截图 | 置顶贴图 | 滚动长截图 | OCR 文字识别 | 截图翻译 | MP4/GIF 录屏 |
+| --- | --- | --- | --- | --- | --- |
+| `Enter` | `T` | `L` | `O` | `F` | `V` |
 
 [![轻框快捷截图原速预览，点击观看中文演示](docs/demo.webp)](https://qingkuang.nerionx.com/#speed)
 
@@ -16,7 +24,7 @@
 
 [从源码构建](#构建) · [Windows 打包](packaging/README.md) · [MIT 许可](LICENSE)
 
-### 第一次使用
+## 第一次使用
 
 安装后从开始菜单启动，或将便携版完整解压到可写文件夹，双击 `QingKuang.exe`。右键托盘图标可以设置快捷键、界面语言和开机启动。也可以[从源码构建](#构建)。
 
