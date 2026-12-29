@@ -8,6 +8,8 @@ Free and open source · Rust · Windows x64 · [简体中文](README.md)
 
 v0.1.4 is unsigned. Both downloads are under 650 KB. Enhanced OCR models are optional and downloaded separately.
 
+**[One-minute walkthrough](https://youtu.be/VihlXxjdUpk)** · [中文实录](https://www.bilibili.com/video/BV1SP2gzVEsX/) · [Try ten scroll distances on the same image](docs/scroll-demo.md#english)
+
 Press **`Ctrl + Shift + A`** and drag to select a region.
 
 | Copy | Pin to screen | Scrolling screenshot | Local OCR | Screenshot translation | Record MP4/GIF |

@@ -8,6 +8,8 @@
 
 v0.1.4 两种下载包均不到 650 KB，程序未签名。增强 OCR 模型可按需另行下载。
 
+**[一分钟实录](https://www.bilibili.com/video/BV1SP2gzVEsX/)** · [English demo](https://youtu.be/VihlXxjdUpk) · [长截图怎么拼？拿同一张图试 10 种滚动距离](docs/scroll-demo.md)
+
 按 **`Ctrl + Shift + A`** 拖出选区，再按一个键。
 
 | 复制截图 | 置顶贴图 | 滚动长截图 | OCR 文字识别 | 截图翻译 | MP4/GIF 录屏 |
